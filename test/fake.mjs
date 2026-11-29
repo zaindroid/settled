@@ -18,7 +18,7 @@ const WORDS = {
   pets: /hund|dog|pets on request/i,
   arrival: /arrive late|flight|self check-in|arriveremo|how do we get the keys/i,
 };
-const ORDER = Object.keys(WORDS);
+const ORDER = ["cannot_enter", "health", "pest", "building", "compensation", ...Object.keys(WORDS).filter((k) => !["cannot_enter", "health", "pest", "building", "compensation"].includes(k))];
 const NOUL = {
   risk: /child|son|daughter|baby|bambina|kids|asthma|runny nose|years? old|tochter|15 degrees|very cold/i, waiting: /any news|\?|no answer|hello\?\?/i, promise: /told me someone would|will update you|organising a technician/i,
   solved: /it is back|works again|all good|thank you, it works|we are inside/i, wants_move: /move to another|book us a hotel|another apartment/i, wants_money: /money back|refund|pay for it|get something back|% of my stay/i,
@@ -34,17 +34,21 @@ export async function fakeDecide(input, questions) {
   const hits = ORDER.filter((k) => WORDS[k].test(guest));
   for (const [key, q] of Object.entries(questions)) {
     const ins = q.instructions || "", n = ins.match(/message \[(\d+)\]/)?.[1], line = n ? lineN(text, n) : "";
+    const i = key.match(/^(about|fixed|still)_(\d+)$/), title = i ? (ins.match(/"([^"]+)"/)?.[1] || "") : "", inLine = ORDER.filter((k) => WORDS[k].test(line)), about = i ? (inLine.some((k) => WORDS[k].test(title)) || (!inLine.length && i[2] === "0")) : false;
     if (key === "main") out[key] = choice(hits[0] || "none", Object.keys(q.criteria));
-    else if (key === "also") out[key] = choice(hits[1] || "none", Object.keys(q.criteria));
+    else if (key.startsWith("open_")) out[key] = noul(hits[1] === key.slice(5));
+    else if (i) out[key] = noul(i[1] === "about" ? about : i[1] === "fixed" ? about && NOUL.solved.test(line) : (about || i[2] === "0") && /still|again|not ok|came back|immer noch/i.test(line));
+    else if (key === "locked_out") out[key] = noul(/does not open|standing (outside|in the staircase)|code (for .* )?does not work/i.test(line));
+    else if (key === "inside") out[key] = noul(/in here|in the apartment|we are inside/i.test(line));
     else if (key === "urgency") out[key] = choice(/standing|child|son|daughter|asthma|15 degrees|bites|baby/i.test(guest) && hits.some((h) => ["cannot_enter", "broken", "health", "pest", "building"].includes(h)) ? "urgent" : hits.some((h) => ["broken", "wifi", "not_clean", "building"].includes(h)) ? "high" : /2 dicembre|3 december|dec 3/i.test(guest) ? "low" : "medium", Object.keys(q.criteria));
     else if (key === "language") out[key] = choice(/\b(buongiorno|grazie|sarebbe)\b/i.test(guest) ? "it" : /\b(können|guten|wir|möchte|falls)\b/i.test(guest) ? "de" : "en", Object.keys(q.criteria));
-    else if (key === "new_topic") { const now = ORDER.filter((k) => WORDS[k].test(line)), topic = (ins.match(/than "([^"]+)"/)?.[1] || "").toLowerCase(); const fresh = now.find((k) => !WORDS[k].test(topic) && !["compensation", "arrival"].includes(k)); out[key] = choice(fresh && /washing machine|trash|towels|cold in here|parking money|remote/i.test(line) ? fresh : "none", Object.keys(q.criteria)); }
+    else if (key === "new_topic") { const now = ORDER.filter((k) => WORDS[k].test(line)), topic = (text.match(/already works on for this guest:\n([\s\S]*?)\n\n/)?.[1] || "").toLowerCase(); const fresh = now.find((k) => !WORDS[k].test(topic) && !["compensation", "arrival"].includes(k)); out[key] = choice(fresh && /washing machine|trash|towels|cold in here|parking money|remote/i.test(line) ? fresh : "none", Object.keys(q.criteria)); }
     else if (key === "fixed") out[key] = noul(NOUL.solved.test(line));
     else if (key === "still") out[key] = noul(/still|again|not ok|came back|immer noch/i.test(line));
     else if (key === "worse") out[key] = noul(/runny nose|inhaler|will not stay|battery|review tonight|not stay another night|police/i.test(line));
     else if (key === "wants_move" && n) out[key] = noul(NOUL.wants_move.test(line));
     else if (key === "wants_money" && n) out[key] = noul(NOUL.wants_money.test(line));
-    else if (key === "holds") out[key] = noul(holds(ins.match(/true: "(.+)"\?$/)?.[1] || "", text));
+    else if (key === "holds") out[key] = noul(holds(ins.match(/met by now: "(.+?)"\. /)?.[1] || "", text));
     else if (/^e\d+$/.test(key)) { const meaning = ins.split("? ").slice(1).join("? "), cat = ORDER.find((k) => meaning.startsWith(CATEGORY_TEXT[k] || "\0")); out[key] = noul(cat ? WORDS[cat].test(line) : NOUL.risk.test(line) || NOUL.promise.test(line)); }
     else if (key === "room") { const said = (text.match(/says: "(.*)"/s)?.[1] || "").toLowerCase(); const hit = Object.entries(q.criteria).find(([k, d]) => k !== "unclear" && d.toLowerCase().replace(/^they are in or at: |\.$/g, "").split(/\s+/).some((word) => word.length > 3 && !["room", "with"].includes(word) && new RegExp(`\\b${word}\\b`).test(said))); out[key] = choice(hit ? hit[0] : "unclear", Object.keys(q.criteria)); }
     else if (key === "shows") out[key] = noul(true);
@@ -64,7 +68,8 @@ function holds(condition, log) {
   if (/writes to the owner|owner (hears|was asked)/.test(c)) return did(/email to|owner/i);
   if (/building management/.test(c)) return did(/building management/i);
   if (/goes to the flat|cleaner is in the flat/.test(c)) return did(/call to (Sophie|CleanCrew|Sauber)|job to/i);
-  if (/key box|got in/.test(c)) return did(/call to (Sophie|Katharina)|backup/i);
+  if (/key box|got in/.test(c)) return did(/key box/i);
+  if (/technician came/.test(c)) return did(/is booked and comes/i);
   if (/pest control/.test(c)) return did(/Schädlingsfrei/i);
   if (/still in the flat/.test(c)) return !did(/hold to/i);
   if (/offered less|another apartment|came with the dog/.test(c)) return did(/message to/i);

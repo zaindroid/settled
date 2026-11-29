@@ -35,6 +35,15 @@ export const unit = (w, id) => w.units.find((u) => u.resourceId === id) || null;
 export const reservation = (w, id) => w.reservations.find((r) => r.resourceId === id) || null;
 export const alive = (r) => !DEAD.has(r.lifecycleState);
 export const guestName = (r) => r?.guest?.fullName || "the guest";
+/** How many people the booking is for. */
+export const guests = (r) => r?.guest?.composition?.numberOfGuests || r?.guest?.numberOfGuests || 1;
+/** Knowledge entries that belong to a flat: linked to it, to its property or to its city. */
+export function knowledgeFor(w, u) {
+  const ids = new Set([u.resourceId, ...w.properties.filter((p) => p.pmsId === u.property || p.pmsId === String(u.parent).split(".")[0]).map((p) => p.resourceId)]);
+  return w.knowledge.filter((k) => (k.links || []).some((l) => ids.has(l.resourceId))).map((k) => ({ title: k.latestRevision?.title || "", text: String(k.latestRevision?.bodyMarkdown || ""), unit: (k.links || []).some((l) => l.resourceId === u.resourceId) }));
+}
+/** The property a flat belongs to, by name: "Lindenhof". */
+export const propertyName = (w, u) => w.properties.find((p) => p.pmsId === u.property)?.profile?.name || u.name.split(" ")[0];
 export const arrives = (r) => local(r.arrivalDate, r.checkInTime || "15:00");
 export const leaves = (r) => local(r.departureDate, r.checkOutTime || "10:00");
 export const inStay = (w, r) => alive(r) && arrives(r) <= w.now && w.now < leaves(r);

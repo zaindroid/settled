@@ -37,7 +37,7 @@ test("the board at 10:00: cases from chats and from data, nothing closed without
   const w = world(), cases = await openDay(w, fakeDecide), b = board(w, cases);
   assert.ok(b.counts.open >= 12);
   assert.ok(b.counts.proactive >= 3, "found in the data before anyone wrote");
-  assert.ok(b.cases.filter((c) => c.status === "done").every((c) => c.category === "notice"), "only notices are done at once: telling the guests is their proof");
+  assert.ok(b.cases.filter((c) => c.status === "done").every((c) => ["notice", "arrival"].includes(c.category)), "only notices and answered questions are done at once: telling the guest is their proof");
   const heating = b.cases.find((c) => c.situation === "S01" && c.category === "broken");
   assert.equal(heating.urgency, "urgent");
   assert.ok(heating.steps.find((s) => s.id === "tech").note.includes("Haustechnik Kowalczyk"));
@@ -174,8 +174,33 @@ test("unread ops mail is tied to the flats and guests it concerns", async () => 
   const cases = await openDay(w, fakeDecide);
   const shower = cases.find((c) => c.situation === "S04");
   assert.match(shower.explainedBy, /Wartungsarbeiten Heizung/);    // the cold shower is the announced maintenance nobody read
-  const notice = cases.find((c) => c.category === "notice" && /Türcode/.test(c.title));
+  const notice = cases.find((c) => c.category === "notice" && /Türcode/.test(c.mail.subject));
   assert.equal(notice.steps.find((s) => s.id === "tell").state, "done");
   assert.ok(w.log.filter((x) => x.kind === "message" && /8124#/.test(x.text)).length >= 2, "every guest in the house got the new code");
   assert.ok(cases.some((c) => c.category === "noise" && c.unitName === "Hofgarten Penthouse"));
+});
+
+test("a case gets a short title, a request is never 'at once', and the visit is picked from the technician's two offers", async () => {
+  const { titleOf } = await import("../core/cases.mjs");
+  const { urgencyFor, sameProblem } = await import("../core/triage.mjs");
+  const { pickVisit } = await import("../core/playbook.mjs");
+  assert.equal(titleOf("broken", "Der Rauchmelder im Kinderzimmer piept alle paar Sekunden"), "Smoke detector keeps beeping");
+  assert.equal(titleOf("late_checkout", "Können wir bitte bis 13 Uhr bleiben?"), "Late check-out until 13:00");
+  assert.equal(titleOf("compensation", "nobody contacted me", { promise: true }), "Promised compensation never came");
+  assert.equal(urgencyFor("late_checkout", "urgent"), "high");
+  assert.equal(urgencyFor("item_request", "medium", { hoursToArrival: 100 }), "low");
+  assert.equal(urgencyFor("broken", "urgent", { hoursToArrival: 100 }), "urgent");
+  assert.ok(sameProblem("broken", "building") && !sameProblem("broken", "late_checkout"));
+  const answer = "they can come today at 16:00 with the weekend surcharge (180 EUR call out plus hours), or Monday at 08:00 at the normal rate";
+  assert.equal(pickVisit(answer, true), "today at 16:00");
+  assert.equal(pickVisit(answer, false), "Monday at 08:00");
+  assert.equal(pickVisit("call back on Monday", true), null);
+});
+
+test("the same fault came back: the repair case looks up the earlier job and the open offer, and asks the owner", async () => {
+  const w = world(), cases = await openDay(w, fakeDecide), c = cases.find((x) => x.situation === "S01" && x.category === "broken");
+  assert.match(c.steps.find((s) => s.id === "history").note, /Not the first time.*F\.28.*4\.380,00 EUR/);
+  assert.equal(c.steps.find((s) => s.id === "owner").state, "waiting");
+  const smoke = cases.find((x) => x.situation === "S06" && x.category === "broken");
+  if (smoke) assert.ok(!smoke.steps.some((s) => s.id === "owner"), "no owner step when it is the first time");
 });

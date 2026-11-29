@@ -16,7 +16,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadWorld, at, act } from "./core/world.mjs";
 import { createDecider } from "./core/decide.mjs";
-import { openDay, replay, board, work } from "./core/cases.mjs";
+import { openDay, replay, board, work, approveStep } from "./core/cases.mjs";
 import { guideFor, direction, placeAt, roomSaid, checkPhoto } from "./core/guide.mjs";
 import { createPositions } from "./core/position.mjs";
 import { see, createLandmarks, createSteadier } from "./core/see.mjs";
@@ -51,7 +51,7 @@ export function createApp({ decide, dataDir = join(ROOT, "data", "arbio"), publi
         live ||= start(); const { w, cases } = await live, c = cases.find((x) => x.id === approve[1]), data = await body(req);
         const s = c?.steps.find((x) => x.id === String(data.step || "") && x.kind === "person" && x.state === "waiting");
         if (!s) return send(res, 404, { error: "No decision is waiting there." });
-        act(w, { kind: "decision", to: s.team, text: s.note || "", caseId: c.id }); s.state = "done"; s.at = w.now; s.note = `Approved by a person: ${s.note || ""}`;
+        approveStep(w, c, s, "person");
         work(w, c, { autopilot: false });
         return send(res, 200, board(w, cases));
       }
