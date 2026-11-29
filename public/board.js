@@ -130,4 +130,10 @@ $("demo").addEventListener("click", async () => {
 $("pp").addEventListener("click", () => (playing ? pause() : play()));
 $("pexit").addEventListener("click", async () => { pause(); $("player").hidden = true; $("demo").hidden = false; $("demo").disabled = false; $("demo").textContent = "Replay Saturday"; at = -1; live = await api("api/board"); show(); });
 
+// the case log, in one line: how many cases, how many closed on proof, how long that took
+async function stats() {
+  try { const s = await api("api/stats"); $("stats").textContent = s.cases ? `${s.cases} cases · ${s.proven} proven${s.medianMinutesToProof != null ? ` · ${s.medianMinutesToProof} min to proof` : ""}` : ""; $("stats").title = `From the case log (${s.store})`; }
+  catch { $("stats").textContent = ""; }
+}
+stats(); setInterval(stats, 30000);
 try { live = await api("api/board"); show(); } catch (e) { $("view").replaceChildren(el("p", { class: "quiet", text: e.message })); }

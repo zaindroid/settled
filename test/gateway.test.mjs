@@ -25,14 +25,16 @@ test("routing: a button goes to the app that sent it, a number to the app it tal
 
 test("the gateway passes body and signature on unchanged, and only apps with the secret may announce a conversation", async () => {
   const seen = [];
-  const fetchImpl = async (url, o) => { seen.push({ url, auth: o.headers.authorization, body: o.body.toString() }); return { ok: true }; };
+  const fetchImpl = async (url, o) => { seen.push({ url, auth: o.headers.authorization, body: o.body.toString(), xff: o.headers["x-forwarded-for"] }); return { ok: true }; };
   const { handler } = createGateway({ apps: APPS, secret: "gw-secret", fetchImpl });
   const server = http.createServer(handler).listen(0); await new Promise((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${server.address().port}`, post = (p, body, headers = {}) => fetch(base + p, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
   try {
     const tap = JSON.stringify({ from: "491700000003", message_type: "reply", reply: { id: "settled:works:tok" } });
     assert.equal((await (await post("/inbound", tap, { authorization: "Bearer signed.by.vonage" })).json()).app, "settled");
-    assert.deepEqual(seen.at(-1), { url: "http://settled/in", auth: "Bearer signed.by.vonage", body: tap });
+    assert.deepEqual(seen.at(-1), { url: "http://settled/in", auth: "Bearer signed.by.vonage", body: tap, xff: undefined });
+    await post("/inbound", tap, { "x-forwarded-for": "203.0.113.7" });
+    assert.equal(seen.at(-1).xff, "203.0.113.7", "the sender's address from the tunnel reaches the app, so it limits per sender");
     assert.equal((await post("/claim", JSON.stringify({ app: "settled", phone: "491700000004" }), { "x-gateway-secret": "wrong" })).status, 401);
     assert.equal((await post("/claim", JSON.stringify({ app: "settled", phone: "491700000004" }), { "x-gateway-secret": "gw-secret" })).status, 200);
     await post("/inbound", JSON.stringify({ from: "491700000004", message_type: "text", text: "DONE" }));

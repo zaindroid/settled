@@ -35,7 +35,7 @@ export function createLookup({ apiKey = "", cacheDir = ".cache/lookup", fetchImp
     const json = await res.json();
     // only https links, and only the fields the page shows
     const results = (json.results || []).filter((r) => /^https:\/\//.test(r.url || "")).slice(0, max)
-      .map((r) => ({ title: String(r.title || "").slice(0, 120), url: r.url, site: new URL(r.url).hostname.replace(/^www\./, ""), snippet: String(r.content || "").replace(/\s+/g, " ").slice(0, 220) }));
+      .map((r) => ({ title: String(r.title || "").slice(0, 120), url: r.url, site: new URL(r.url).hostname.replace(/^www\./, ""), snippet: String(r.content || "").replace(/\s*\[\.\.\.\]\s*/g, " … ").replace(/\s+/g, " ").trim().slice(0, 220) }));
     const out = { query, results };
     if (file) { mkdirSync(cacheDir, { recursive: true }); writeFileSync(file, JSON.stringify(out)); }
     return { ready: true, cached: false, ...out };

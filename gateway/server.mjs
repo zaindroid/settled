@@ -33,7 +33,7 @@ export function createGateway({ apps, secret = "", fetchImpl = fetch, log = () =
     log({ at: new Date().toISOString(), kind, app: app.name, why, from: m.from ? `…${String(m.from).slice(-3)}` : null, type: m.message_type || m.status || null });
     if (!target) return reply(res, 200, { ok: true, app: app.name, passed: false });
     try {
-      const out = await fetchImpl(target, { method: "POST", headers: { "content-type": req.headers["content-type"] || "application/json", ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}) }, body: raw, signal: AbortSignal.timeout(15000) });
+      const out = await fetchImpl(target, { method: "POST", headers: { "content-type": req.headers["content-type"] || "application/json", ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}), ...(req.headers["x-forwarded-for"] ? { "x-forwarded-for": String(req.headers["x-forwarded-for"]) } : {}) }, body: raw, signal: AbortSignal.timeout(15000) });
       return reply(res, out.ok ? 200 : 502, { ok: out.ok, app: app.name, why });   // not ok: Vonage tries again later
     } catch { return reply(res, 502, { ok: false, app: app.name, why, error: "the app did not answer" }); }
   }
