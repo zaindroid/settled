@@ -15,7 +15,7 @@ export function guideFor(w, c, state = {}, marks = [], figure = null) {
   const find = (pins, re) => pins.find((p) => p.kind === "case" && re.test(p.name)) || pins.find((p) => re.test(p.name));
   // things the guest described that the unit data does not list
   const boilerRoom = said.match(/boiler in the (\w+)/i)?.[1];
-  if (c.category !== "building" && /boiler|F\.?28|heating|hot water/i.test(said)) extra.push({ id: "boiler", name: "Gas boiler", where: boilerRoom || "bathroom", how: firstSteps(knowledgeFor(w, /boiler|therme|ecoTEC/i)?.bodyMarkdown) || "Press the round reset button with the flame symbol for 3 seconds and wait 2 minutes." });
+  if (c.category !== "building" && /boiler|F\.?28|heating|hot water/i.test(said)) extra.push({ id: "boiler", name: "Gas boiler", where: boilerRoom || "bathroom", how: (String(knowledgeFor(w, /boiler|therme|ecoTEC/i)?.bodyMarkdown || "").replace(/\*\*/g, "").match(/press the reset button[^.]*\.(\s*wait[^.]*\.)?/i)?.[0] || "Press the round reset button with the flame symbol for 3 seconds and wait 2 minutes.") });
   if (/mould|mold/i.test(said)) for (const [id, where] of [["mould-bath", "bathroom"], ["mould-kids", "bedroom 2"]]) extra.push({ id, name: "Mould spot", where });
   if (/bugs|bites|mattress/i.test(said)) extra.push({ id: "mattress", name: "Mattress seam", where: "bedroom" });
   const place = pinsOf(w, c.unit, { extra, figure }), pins = place.pins;
