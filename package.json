@@ -1,0 +1,12 @@
+{
+  "name": "kuemmerer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Guest problems as cases that only close on proof, chased through the teams until they are actually done.",
+  "license": "MIT",
+  "engines": { "node": ">=20.6" },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "start": "node --env-file=.env server.mjs"
+  }
+}

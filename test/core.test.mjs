@@ -1,0 +1,93 @@
+// The case engine on Arbio's data pack, with the stand-in reader. No network.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadWorld, reservation, at, freeFlats, leaves } from "../core/world.mjs";
+import { scan, canExtend, doubleBookings, weakLocks, brokenEquipment } from "../core/findings.mjs";
+import { openDay, replay, happen, board, agenda, work } from "../core/cases.mjs";
+import { PLAYS } from "../core/playbook.mjs";
+import { CATEGORIES } from "../core/triage.mjs";
+import { fakeDecide } from "./fake.mjs";
+
+const world = () => loadWorld("data/arbio");
+
+test("the data already shows problems nobody has written about", () => {
+  const w = world();
+  const double = doubleBookings(w);
+  assert.equal(double.length, 1);
+  assert.match(double[0].why, /Robert Kline.*Mei Tanaka/);
+  const lock = weakLocks(w)[0];
+  assert.match(lock.title, /Lindenhof Studio 11 is at 9% battery/);
+  assert.match(lock.why, /Daniel Okafor arrives 2026-11-28/);
+  const washer = brokenEquipment(w)[0];
+  assert.match(washer.title, /Washing machine in Kanalblick Loft/);
+  assert.match(washer.why, /Carlos Medina/);          // the guest who was told there is one, not the one leaving today
+  assert.ok(washer.evidence.some((e) => e.source === "conversations"), "the wrong promise is quoted");
+  assert.equal(canExtend(w, reservation(w, "rsv-42e3c5922f83"), "2026-12-07").ok, false); // Arjun cannot stay: Laura arrives on the 2nd
+});
+
+test("every kind of case has a play that ends in proof", () => {
+  for (const [name, play] of Object.entries(PLAYS)) {
+    assert.equal(play.steps.at(-1).kind, "proof", `${name} ends in proof`);
+    for (const s of play.steps) for (const dep of s.after || []) assert.ok(play.steps.some((x) => x.id === dep), `${name}.${s.id} waits for an existing step`);
+  }
+  for (const c of Object.keys(CATEGORIES)) if (c !== "none") assert.ok(PLAYS[c], `a play for ${c}`);
+});
+
+test("the board at 10:00: cases from chats and from data, nothing closed without proof", async () => {
+  const w = world(), cases = await openDay(w, fakeDecide), b = board(w, cases);
+  assert.ok(b.counts.open >= 12);
+  assert.ok(b.counts.proactive >= 3, "found in the data before anyone wrote");
+  assert.equal(b.counts.done, 0);
+  const heating = b.cases.find((c) => c.situation === "S01" && c.category === "broken");
+  assert.equal(heating.urgency, "urgent");
+  assert.ok(heating.steps.find((s) => s.id === "tech").note.includes("Haustechnik Kowalczyk"));
+  assert.equal(heating.steps.find((s) => s.id === "proof").state, "open");
+  assert.ok(b.counts.needsPerson > 0, "decisions wait for a person and are not taken by the system");
+  assert.ok(w.log.every((x) => x.kind !== "decision"));
+  for (const c of b.cases) assert.ok(!JSON.stringify(c).includes("undefined"), c.id);
+});
+
+test("a decision waits for a person; with autopilot it is taken as recommended", async () => {
+  const w = world(), cases = await openDay(w, fakeDecide);
+  const c = cases.find((x) => x.category === "compensation");
+  const s = c.steps.find((x) => x.id === "approve");
+  assert.equal(s.state, "waiting");
+  assert.match(s.note, /does not change the amount/);
+  s.state = "open"; work(w, c, { autopilot: true });
+  assert.equal(c.steps.find((x) => x.id === "approve").state, "done");
+  assert.equal(c.steps.find((x) => x.id === "offer").state, "done");
+});
+
+test("the day replayed: 'If' events depend on what was done, guests confirm, cases close on proof only", async () => {
+  const w = world(), cases = await openDay(w, fakeDecide, { autopilot: true });
+  const all = agenda(w);
+  assert.ok(all.length > 60 && all.some((e) => e.conditional));
+  const steps = await replay(w, cases, fakeDecide, { until: at("2026-11-28T14:00:00+01:00") });
+  const call = steps.find((s) => s.situation === "S01" && s.kind === "phone_call");
+  assert.equal(call.fired, true, "the technician answers because he was called");
+  const wifi = cases.find((c) => c.situation === "S09" && c.category === "wifi");
+  assert.equal(wifi.status, "done");                               // 13:15 "It is back."
+  assert.match(wifi.steps.find((s) => s.id === "proof").note, /It is back/);
+  const heating = cases.find((c) => c.situation === "S01" && c.category === "broken");
+  assert.notEqual(heating.status, "done");
+  assert.ok(heating.steps.some((s) => /Monday at 08:00|16:00/.test(s.note || "")), "the technician's answer is on the case");
+  assert.ok(heating.steps.some((s) => s.id === "approve_extra"), "13:30: the guest asks for a hotel, a decision is prepared");
+  // every guest message was answered
+  for (const s of steps.filter((x) => x.kind === "guest_message" && x.fired)) assert.ok(w.log.some((x) => x.kind === "message" && x.at === at(s.at)), `${s.at} got an answer`);
+});
+
+test("reported as fixed but the guest says it is not: the case reopens", async () => {
+  const w = world(), cases = await openDay(w, fakeDecide, { autopilot: true });
+  const c = cases.find((x) => x.situation === "S04");
+  const tech = c.steps.find((s) => s.kind === "ask");
+  tech.state = "done"; tech.note = "Technician: fixed, hot water runs.";
+  await happen(w, cases, { at: "2026-11-28T12:00:00+01:00", kind: "guest_message", by: "guest (Sarah Whitfield)", text: "The shower is still cold.", situation: "S04", refs: { reservationResourceId: c.reservation } }, fakeDecide, { autopilot: true });
+  assert.ok(c.conflict);
+  assert.equal(c.steps.find((s) => s.id === "proof").state, "open");
+  assert.notEqual(c.status, "done");
+});
+
+test("a move only offers flats that are really free", () => {
+  const w = world(), r = reservation(w, "rsv-3eeb36b503f1");
+  for (const u of freeFlats(w, r.unitResourceId, w.now, leaves(r), 3)) assert.ok(u.maxOccupancy >= 3 && u.city === "Berlin");
+});
