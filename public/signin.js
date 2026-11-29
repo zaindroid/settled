@@ -1,9 +1,41 @@
-// Sign in. In this build you pick who you are; a real deployment puts a login in front of each door.
+// The way in. Two paths that never mix: someone renting a flat, and someone who owns one.
+// In this build you pick who you are; a real deployment puts a login in front of each path.
 import { $, el, api } from "./dom.js";
-const p = await api("api/people");
-const pick = (href, name, sub, cls = "") => el("a", { class: `pick ${cls}`, href }, el("b", { text: name }), el("span", { text: sub }));
-$("doors").replaceChildren(
-  el("section", { class: "who" }, el("h2", { text: "Arbio team" }), el("p", { text: "Guest Communication, Property Management, Guest Experience." }), pick("desk.html", "Open the desk", "Decisions, cases, the flats", "main")),
-  el("section", { class: "who" }, el("h2", { text: "Guest" }), el("p", { text: "The stay, the way in, help, and where a problem stands." }), p.guests.slice(0, 9).map((g) => pick(`guest.html?r=${encodeURIComponent(g.id)}`, g.name, `${g.flat} · ${g.when}`))),
-  el("section", { class: "who" }, el("h2", { text: "Owner" }), el("p", { text: "Their flats, what happened, and the answers only they can give." }), p.owners.map((o) => pick(`owner.html?name=${encodeURIComponent(o.name)}`, o.name, o.flats.join(", ")))),
-  el("section", { class: "who" }, el("h2", { text: "On site" }), el("p", { text: "Field Ops, cleaners and technicians: today's tasks with place and proof." }), p.field.filter((f) => f.role !== "Technician").map((f) => pick(`field.html?name=${encodeURIComponent(f.name)}`, f.name, f.role === "Cleaner" ? f.about : f.role))));
+
+const initials = (name) => name.split(/\s+/).filter((w) => /^[A-ZÄÖÜ]/.test(w)).slice(0, 2).map((w) => w[0]).join("") || name[0];
+let people = null;
+
+function landing() {
+  const path = (href, cls, tag, title, line) => el("a", { class: `path ${cls}`, href }, el("span", { class: "tag", text: tag }),
+    el("div", null, el("h2", null, ...title), el("p", { text: line })), el("span", { class: "go", "aria-hidden": "true", text: "→" }));
+  $("view").replaceChildren(el("section", { class: "land" },
+    el("h1", { class: "hero" }, "your home,", el("br"), el("i", { class: "serif", text: "handled." })),
+    el("p", { class: "lede", text: "Something breaks, we fix it, and you see it happen." }),
+    el("div", { class: "paths" },
+      path("#/stay", "", "renting", ["I'm ", el("i", { class: "serif", text: "staying" })], "Help in your flat, in your language."),
+      path("#/own", "dark", "owning", ["I ", el("i", { class: "serif", text: "own" }), " a home"], "Your flats, and only what needs you.")),
+    el("div", { class: "foot" }, el("a", { href: "desk.html", text: "Team desk" }), el("a", { href: "#/site", text: "On site" }))));
+}
+
+function picker(kind) {
+  const conf = {
+    stay: { title: ["which ", el("i", { class: "serif", text: "stay" }), "?"], items: people.guests.map((g) => ({ name: g.name, line: g.flat, chip: g.when === "staying now" ? ["here now", "lime"] : [g.when.replace("arrives ", "from "), ""], href: `guest.html?r=${encodeURIComponent(g.id)}` })) },
+    own: { title: ["which ", el("i", { class: "serif", text: "owner" }), "?"], items: people.owners.map((o) => ({ name: o.name, line: `${o.flats.length} flat${o.flats.length > 1 ? "s" : ""}`, chip: null, href: `owner.html?name=${encodeURIComponent(o.name)}` })) },
+    site: { title: ["who's ", el("i", { class: "serif", text: "on site" }), "?"], items: people.field.filter((f) => f.role !== "Technician").map((f) => ({ name: f.name, line: f.role === "Cleaner" ? f.about : f.role, chip: null, href: `field.html?name=${encodeURIComponent(f.name)}` })) },
+  }[kind];
+  const list = el("div", { class: "list" }), search = el("input", { class: "search", type: "search", placeholder: "Search a name or flat", autocomplete: "off", "aria-label": "Search" });
+  const fill = () => { const q = search.value.trim().toLowerCase(), hits = conf.items.filter((i) => !q || `${i.name} ${i.line}`.toLowerCase().includes(q));
+    list.replaceChildren(...(hits.length ? hits.map((i) => el("a", { class: "who", href: i.href }, el("span", { class: "av", text: initials(i.name) }), el("div", null, el("b", { text: i.name }), el("span", { text: i.line })), i.chip ? el("span", { class: `chip ${i.chip[1]}`, text: i.chip[0] }) : null)) : [el("p", { class: "empty", text: "Nobody by that name." })])); };
+  search.addEventListener("input", fill);
+  $("view").replaceChildren(el("section", { class: "pick" }, el("a", { class: "back", href: "#/", text: "← back" }), el("h1", null, ...conf.title), conf.items.length > 6 ? search : null, list));
+  fill();
+}
+
+async function route() {
+  const kind = location.hash.replace(/^#\//, "");
+  if (!["stay", "own", "site"].includes(kind)) return landing();
+  if (!people) { $("view").replaceChildren(el("section", { class: "pick" }, el("div", { class: "skel" }), el("div", { class: "skel" }))); people = await api("api/people"); }
+  picker(kind); scrollTo(0, 0);
+}
+addEventListener("hashchange", route);
+route().catch((e) => $("view").replaceChildren(el("p", { class: "empty", text: e.message })));

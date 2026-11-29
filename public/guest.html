@@ -1,12 +1,17 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light">
-<title>Settled</title><link rel="icon" href="data:,"><link rel="stylesheet" href="board.css">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light"><meta name="theme-color" content="#F3F2EC">
+<title>Settled · your stay</title><link rel="icon" href="data:,"><link rel="stylesheet" href="home.css">
 </head>
-<body data-role="guest">
-<header class="nav"><a class="mark" href="./">Settled</a><span class="role" id="role"></span><span class="grow"></span><a class="ghost" href="./">Switch person</a></header>
-<main class="phone" id="app"><p class="quiet">One moment…</p></main>
-<script type="module" src="people.js"></script>
+<body>
+<header class="top"><a class="logo" href="./">settled<b>.</b></a><span class="grow"></span><a class="pill" href="./#/stay">Switch</a><span class="me" id="me"></span></header>
+<main id="view"><div class="app"><div class="skel"></div><div class="skel"></div></div></main>
+<form class="talk" id="bar" autocomplete="off">
+  <button class="mic" id="mic" type="button" aria-label="Talk"><svg viewBox="0 0 24 24" fill="none" stroke="#0F0F10" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+  <input id="say" type="text" maxlength="600" placeholder="Tell us what's up" aria-label="Your message">
+  <button class="send" type="submit">Send</button>
+</form>
+<script type="module" src="renter.js"></script>
 </body>
 </html>

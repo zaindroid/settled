@@ -1,0 +1,64 @@
+// The owner's app. Three numbers, the few answers only the owner can give, the flats at a glance.
+// Details open in a sheet; nothing on the main screen is longer than two lines.
+import { $, el, api } from "./dom.js";
+
+const name = new URLSearchParams(location.search).get("name") || "";
+const initials = (n) => n.split(/\s+/).filter((w) => /^[A-ZÄÖÜ]/.test(w)).slice(0, 2).map((w) => w[0]).join("") || n[0];
+const callName = (n) => (/gmbh|ag\b|ltd|kg\b/i.test(n) ? n.replace(/\s*(GmbH|AG|Ltd|KG).*$/i, "") : n.split(" ")[0]);
+const STATE = { "all fine": ["all good", "ok"], "something is open": ["on it", "wait"], "not fit to let": ["can't let", "warn"] };
+let v = null, busy = false;
+
+const toast = (text) => { const t = el("div", { class: "toast", text }); document.body.append(t); setTimeout(() => t.remove(), 2200); };
+function sheet(title, ...body) {
+  const close = () => { veil.remove(); box.remove(); };
+  const veil = el("div", { class: "veil", onclick: close }), box = el("section", { class: "sheet", role: "dialog", "aria-label": title }, el("div", { class: "grab" }), el("h3", { text: title }), ...body);
+  document.body.append(veil, box);
+}
+const short = (t, n = 90) => { const s = String(t || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n).replace(/\s+\S*$/, "") + "…" : s; };
+
+async function answer(a, yes) {
+  busy = true;
+  try { v = await api("api/me/owner/answer", { method: "POST", json: { owner: name, case: a.case, step: a.step, yes } }); toast(yes ? "Approved. The team takes it from here." : "Noted. The team will call you."); }
+  catch (e) { toast(e.message); }
+  busy = false; paint();
+}
+
+function flatSheet(f) {
+  sheet(shortFlat(f.name),
+    el("div", { class: "row" }, el("span", { class: `chip ${STATE[f.state][1]}`, text: STATE[f.state][0] }), f.where ? el("span", { class: "chip", text: f.where }) : null),
+    el("div", { class: "card" }, el("div", { class: "kv first" }, "Now", el("b", { text: f.guest ? f.guest.split(",")[0] : "empty" })), el("div", { class: "kv" }, "Next", el("b", { text: f.next ? f.next.replace(", ", " · ") : "—" }))),
+    f.open.length ? el("p", { class: "label", text: "open" }) : null,
+    f.open.map((c) => el("div", { class: "card" }, el("b", { text: c.title }), el("div", { class: "s", text: c.verdict }))),
+    f.repairs.length ? el("p", { class: "label", text: "repairs" }) : null,
+    f.repairs.length ? el("div", { class: "feed" }, f.repairs.slice(0, 4).map((j) => el("div", null, el("time", { text: (j.date || "").slice(5).split("-").reverse().join(".") }), el("span", { class: "clamp1", text: `${j.name} · ${j.status.toLowerCase()}` })))) : null);
+}
+
+// "Lindenhof Loft 31" is just "Loft 31" when every flat of this owner is in Lindenhof
+const shortFlat = (n) => { const first = (x) => x.split(" ")[0]; return v.flats.length > 1 && v.flats.every((f) => first(f.name) === first(n)) && n.split(" ").length > 1 ? n.split(" ").slice(1).join(" ") : n; };
+
+function paint() {
+  const open = v.flats.reduce((n, f) => n + f.open.length, 0);
+  $("view").replaceChildren(el("div", { class: "app wide" },
+    el("h1", { class: "hi" }, "hi, ", el("i", { class: "serif", text: callName(v.owner) })),
+    el("p", { class: "sub", text: `${v.flats.length} flat${v.flats.length > 1 ? "s" : ""} with Arbio` }),
+    el("div", { class: "stats" },
+      el("div", { class: `stat${v.asks.length ? " lime" : ""}` }, el("b", { text: String(v.asks.length) }), el("span", { text: "need you" })),
+      el("div", { class: "stat" }, el("b", { text: String(open) }), el("span", { text: "in progress" })),
+      el("div", { class: "stat" }, el("b", { text: String(v.settled.length) }), el("span", { text: "settled" }))),
+    v.asks.length ? [el("p", { class: "label", text: "needs you" }), el("div", { class: "asks" }, v.asks.map((a) => el("article", { class: "card dark" },
+      el("div", { class: "row" }, el("span", { class: "chip lime", text: shortFlat(a.flat) }), el("span", { class: "grow" }), el("span", { class: "sub", text: a.since })),
+      el("div", { class: "t", text: a.title }),
+      el("div", { class: "s clamp", text: a.question }),
+      a.why.length ? el("details", { class: "why" }, el("summary", { text: "why ↓" }), a.why.map((w) => el("p", { text: short(w, 220) }))) : null,
+      el("div", { class: "btns" }, el("button", { class: "b ok", type: "button", text: "Approve", onclick: () => answer(a, true) }), el("button", { class: "b no", type: "button", text: "Not yet", onclick: () => answer(a, false) })))))] : null,
+    el("p", { class: "label", text: "your flats" }),
+    el("div", { class: "flats" }, v.flats.map((f) => el("article", { class: "flat", tabindex: "0", onclick: () => flatSheet(f), onkeydown: (e) => { if (e.key === "Enter") flatSheet(f); } },
+      el("div", { class: "row" }, el("h4", { text: shortFlat(f.name) }), el("span", { class: "grow" }), el("span", { class: `chip ${STATE[f.state][1]}`, text: STATE[f.state][0] })),
+      el("div", { class: "who-now" }, el("span", { class: "av", text: f.guest ? initials(f.guest) : "–" }), el("span", { class: "clamp1", text: f.guest ? `${f.guest.split(",")[0]} · ${f.guest.split("until ")[1] ? "until " + f.guest.split("until ")[1].slice(5).split("-").reverse().join(".") : ""}` : f.next ? `empty · next ${f.next.split(", ")[1].slice(5).split("-").reverse().join(".")}` : "empty" })),
+      f.open.length ? el("ul", { class: "opens" }, f.open.slice(0, 3).map((c) => el("li", { class: "clamp1", text: c.title.replace(` of ${f.name}`, "").replace(` in ${f.name}`, "") })), f.open.length > 3 ? el("li", { text: `+${f.open.length - 3} more` }) : null) : el("p", { class: "calm", text: "nothing open" })))),
+    v.log.length ? [el("p", { class: "label", text: "lately" }), el("div", { class: "feed" }, v.log.slice(0, 6).map((l) => el("div", null, el("time", { text: l.time }), el("span", { class: "clamp1", text: `${l.flat.replace(/^\S+\s/, "")} · ${short(l.text, 80)}` }))))] : null));
+}
+
+async function load() { v = await api(`api/me/owner?name=${encodeURIComponent(name)}`); $("me").textContent = initials(v.owner); paint(); }
+try { await load(); setInterval(() => { if (!busy && document.visibilityState === "visible" && !document.querySelector(".sheet")) load().catch(() => {}); }, 8000); }
+catch (e) { $("view").replaceChildren(el("p", { class: "empty", text: e.message })); }
