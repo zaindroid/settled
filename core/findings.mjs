@@ -141,10 +141,11 @@ export function unreadMails(w, { days = 4 } = {}) {
     if (byNumber.length) units = byNumber;
     else if (/vorderhaus|front building/i.test(text)) units = units.filter((u) => /front building/i.test(u.profile?.locationInBuilding || ""));
     else if (/hinterhaus|back building/i.test(text)) units = units.filter((u) => /back building/i.test(u.profile?.locationInBuilding || ""));
-    const guests = units.flatMap((u) => bookingsOf(w, u.resourceId).filter((r) => inStay(w, r) || (arrives(r) > w.now && arrives(r) < w.now + days * 24 * H)));
-    if (!guests.length) continue;
     const code = m.body.match(/code:?\s*([0-9]{3,8}[#*]?)/i)?.[1] || null, dates = [...m.body.matchAll(/(\d{2})\.(\d{2})\.(\d{4})/g)].map((d) => `${d[3]}-${d[2]}-${d[1]}`), times = m.body.match(/(\d{2}:\d{2})\s*(?:Uhr)?\s*bis\s*(?:ca\.\s*)?(\d{2}:\d{2})/i);
-    const due = dates.find((d) => d >= day(w.now)) || null;
+    const due = dates.find((d) => d >= day(w.now)) || null, when = due ? Date.parse(`${due}T00:00:00+01:00`) : w.now;
+    // only guests who are there when it happens: someone leaving today does not need next week's door code
+    const guests = units.flatMap((u) => bookingsOf(w, u.resourceId).filter((r) => leaves(r) > when && (inStay(w, r) || (arrives(r) > w.now && arrives(r) < Math.max(w.now, when) + days * 24 * H))));
+    if (!guests.length) continue;
     out.push({ key: `mail:${m.id}`, kind: "mail", unit: (units.find((u) => bookingsOf(w, u.resourceId).some((r) => inStay(w, r))) || units[0]).resourceId, units: units.map((u) => u.resourceId), reservations: guests.map((r) => r.resourceId),
       urgency: due && Date.parse(due) - w.now < 30 * H ? "high" : "medium", mail: { id: m.id, from: m.from?.name, subject: m.subject, body: m.body, receivedAt: m.receivedAt, code, date: due, from_: times?.[1] || null, to_: times?.[2] || null },
       title: `Unread mail: ${m.subject}`,
