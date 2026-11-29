@@ -32,6 +32,7 @@ import { createPlans, roomsOf, schematic } from "./core/place.mjs";
 import { createHomes, spotMarks, spotsSaid, ticketText, ROLES, SUGGESTED } from "./core/home.mjs";
 import { createUnits } from "./core/units.mjs";
 import { createSessions, guestKey } from "./core/session.mjs";
+import { newToken, forResponsible, forOwner, act as ticketAct, replyAction, STATUS } from "./core/tickets.mjs";
 import { FIXES, fixesFor, fixSaid, fixSteps, fixReport } from "./core/fixes.mjs";
 import { outlineOf } from "./core/position.mjs";
 import { scanFigure, SCAN_MAX } from "./core/scan.mjs";
@@ -41,10 +42,10 @@ import { buildTwin } from "./twin/build-twin.mjs";
 import { walled } from "./twin/walls.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ttf": "font/ttf", ".webmanifest": "application/manifest+json" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ttf": "font/ttf", ".webmanifest": "application/manifest+json", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 const SECURITY = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "content-security-policy": "default-src 'self'; style-src 'self'; script-src 'self'; media-src 'self' blob: data:; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'" };
 
-export function createApp({ decide, write = null, listen = null, speak = null, whatsapp = null, sms = createSms(), verify = createVerify(),  signatureSecret = "", webhookSecret = "", whatsappGuest = "", vectorise = null, sessionSecret = randomBytes(32).toString("hex"), dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places"), outDir = join(ROOT, "out"), unitsFile = join(ROOT, "data", "units.json") }) {
+export function createApp({ decide, write = null, listen = null, speak = null, whatsapp = null, sms = createSms(), verify = createVerify(),  signatureSecret = "", webhookSecret = "", whatsappGuest = "", vectorise = null, publicUrl = "", sessionSecret = randomBytes(32).toString("hex"), dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places"), outDir = join(ROOT, "out"), unitsFile = join(ROOT, "data", "units.json") }) {
   let live = null, replays = new Map(), guideState = {};
   const addedUnits = createUnits(unitsFile), worldNow = () => loadWorld(dataDir, addedUnits.all()), sessions = createSessions(sessionSecret);
   // Who may see what. An owner: only the homes they own (and the demo stay of such a home). A guest: only their
@@ -58,7 +59,9 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
   const raw = (req, limit) => new Promise((done, fail) => { const chunks = []; let size = 0; req.on("data", (c) => { size += c.length; if (size > limit) { fail(Object.assign(new Error("too large"), { status: 413 })); req.destroy(); } else chunks.push(c); }); req.on("end", () => done(Buffer.concat(chunks))); req.on("error", fail); });
   const sniff = (b) => (b.length > 12 && b[0] === 0xff && b[1] === 0xd8 ? "image/jpeg" : b.length > 12 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? "image/png" : b.length > 12 && b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP" ? "image/webp" : null);
   // the live board. Every flat calls the people its owner set up (w.kitOf), and each call becomes a ticket.
-  const start = async () => { const w = worldNow(); w.kitOf = (u) => homes.get(w, u); w.tickets = []; const cases = await openDay(w, decide, { autopilot: false, write }); await ticket(w, cases, 0); return { w, cases }; };
+  const boot = async () => { const w = worldNow(); w.kitOf = (u) => homes.get(w, u); w.tickets = []; const cases = await openDay(w, decide, { autopilot: false, write }); await ticket(w, cases, 0); return { w, cases }; };
+  // a start that failed (no connection to the model for a moment) is not kept: the next request tries again
+  const start = () => { const p = boot(); p.catch(() => { if (live === p) live = null; }); return p; };
   /**
    * Tickets for every call or mail to a contact of a flat's kit since log entry `from`. A WhatsApp message goes
    * only to a contact the owner added and marked for WhatsApp: the numbers that come with the data pack are
@@ -74,17 +77,69 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
       if (!["call", "email"].includes(x.kind) || !x.caseId) continue;
       const c = cases.find((k) => k.id === x.caseId), contact = c && homes.get(w, c.unit).contacts.find((k) => k.name === x.to);
       if (!contact || w.tickets.some((t) => t.caseId === c.id && t.to === contact.name)) continue;
-      const t = { id: `T${String(w.tickets.length + 1).padStart(3, "0")}`, at: x.at, caseId: c.id, unit: c.unit, flat: c.unitName, title: c.title, to: contact.name, role: contact.role, phone: contact.phone, text: ticketText(c, contact), via: "app", sent: null };
-      if (contact.source === "owner" && contact.whatsapp) {
-        if (whatsapp?.ready) { try { t.sent = await whatsapp.send(contact.phone, t.text); t.via = "WhatsApp"; } catch (e) { t.sent = { sent: false, reason: e.message }; } }
-        else t.sent = { sent: false, reason: "WhatsApp is not set up on this server." };
-      }
-      // no WhatsApp for this person, or it did not go through: a plain text message carries the ticket
-      if (contact.source === "owner" && contact.phone && !t.sent?.sent && sms.ready) { try { const r = await sms.send(contact.phone, t.text); if (r.sent) { t.sent = r; t.via = "SMS"; } else t.sent ||= r; } catch (e) { t.sent ||= { sent: false, reason: e.message }; } }
+      if (c.reservation && pendingPhotos.has(c.reservation)) { (c.photos ||= []).push(...pendingPhotos.get(c.reservation)); pendingPhotos.delete(c.reservation); }   // photos the guest sent before the case existed
+      const t = { id: `T${String(w.tickets.length + 1).padStart(3, "0")}`, token: newToken(), status: "open", at: x.at, caseId: c.id, unit: c.unit, flat: c.unitName, title: c.title, quote: c.quote || "", reservation: c.reservation, to: contact.name, role: contact.role, phone: contact.phone, whatsapp: !!contact.whatsapp, trusted: contact.source === "owner", text: ticketText(c, contact), via: "app", sent: null };
       w.tickets.push(t);
+      await deliver(w, cases, t);
+      if (!w.tickets.some((o) => o !== t && o.caseId === c.id)) await tellOwner(w, t, "open");
     }
   }
   const after = async (w, cases, from) => { await ticket(w, cases, from); };
+  const abs = (path) => (publicUrl ? `${publicUrl.replace(/\/$/, "")}/${path}` : path);
+  const pendingPhotos = new Map();   // reservation -> photo files sent before there was a case
+  const caseOfTicket = (cases, t) => cases.find((c) => c.id === t.caseId);
+  const photosOf = (cases, t) => caseOfTicket(cases, t)?.photos || [];
+  /**
+   * The ticket to the responsible person: WhatsApp with Done / Reject buttons and the photos when they use
+   * WhatsApp, else a text with a link to the ticket page. Only to a contact the owner added: the numbers in the
+   * demo data are never messaged.
+   */
+  async function deliver(w, cases, t, { reopened = false } = {}) {
+    if (!t.trusted || !t.phone) return;
+    const photos = photosOf(cases, t), text = forResponsible({ ...t, photos: photos.length }, { link: abs(`ticket.html?t=${t.token}`), reopened });
+    if (t.whatsapp && whatsapp?.ready) {
+      try {
+        t.sent = await whatsapp.sendButtons(t.phone, text, [{ id: `done:${t.token}`, title: "Done ✓" }, { id: `reject:${t.token}`, title: "Reject" }]);
+      } catch (e) { try { t.sent = await whatsapp.send(t.phone, text); } catch (e2) { t.sent = { sent: false, reason: e2.message }; } }   // a number or sandbox without buttons still gets the ticket and its link
+      if (t.sent?.sent) { t.via = "WhatsApp"; for (let i = 0; i < photos.length; i++) await whatsapp.sendImage(t.phone, abs(`api/tickets/${t.token}/photo/${i}`), i ? "" : `Photo from the guest · ${t.flat}`).catch(() => {}); return; }
+    }
+    if (sms.ready) { try { const r = await sms.send(t.phone, text); t.sent = r; if (r.sent) t.via = "SMS"; } catch (e) { t.sent = { sent: false, reason: e.message }; } }
+  }
+  /** The owner hears about each step, by text, when the owner's own number was typed into the app. */
+  async function tellOwner(w, t, step) {
+    const u = w.units.find((x) => x.resourceId === t.unit), owner = u && w.people.find((p) => p.type === "Owner" && p.name === ownerOf(w, u));
+    const phone = owner?.added && (owner.contacts || []).find((c) => c.type === "phone")?.value;
+    (t.ownerTold ||= []).push({ step, at: Date.now() });
+    if (phone && sms.ready) { try { await sms.send(phone, forOwner(t, step, { link: abs("owner.html") })); } catch { /* the portal shows it anyway */ } }
+  }
+  /** The renter is asked on WhatsApp too, when their number was typed into the app and WhatsApp is set up. */
+  async function tellGuest(w, t, text, buttons = null) {
+    const r = t.reservation && reservation(w, t.reservation);
+    if (!r?.added || !r.guest?.phone || !whatsapp?.ready) return;
+    try { if (buttons) await whatsapp.sendButtons(r.guest.phone, text, buttons); else await whatsapp.send(r.guest.phone, text); }
+    catch { try { await whatsapp.send(r.guest.phone, text); } catch { /* the app shows it anyway */ } }
+  }
+  /** Done, Reject, it works, still broken: the ticket moves, the case follows, everyone who should know is told. */
+  async function ticketStep(w, cases, t, action, { note = "", via = "app" } = {}) {
+    const tell = ticketAct(t, action, { note, at: Date.now() }), c = caseOfTicket(cases, t);
+    if (!tell) return { ok: false, status: t.status };
+    if (c) c.timeline.push({ at: w.now, kind: "ticket", by: action === "works" || action === "broken" ? c.guest || "guest" : t.to, text: `${t.id}: ${{ done: "says it is fixed", reject: `rejected${t.note ? `: ${t.note}` : ""}`, works: "the guest confirmed it works", broken: "the guest says it still does not work" }[action]} (${via})` });
+    if (action === "done" && c) {
+      const s = c.steps.find((x) => x.kind === "ask" && x.state === "waiting" && x.party === t.to);
+      if (s) { s.state = "done"; s.at = w.now; s.note = `${t.to}, ${via}: fixed${t.note ? `. "${t.note}"` : ""}`; }
+      c.lastAnswer = `${t.to} says it is fixed`;
+      await tellGuest(w, t, `${t.to} says "${t.title}" is fixed. Does it work now?`, [{ id: `works:${t.token}`, title: "It works ✓" }, { id: `broken:${t.token}`, title: "Still broken" }]);
+    }
+    if ((action === "works" || action === "broken") && t.reservation) {
+      const r = reservation(w, t.reservation);
+      if (r) await guestSays(r, action === "works" ? "It works again now, thank you." : "It is still not working.", via === "app" ? "app" : via);
+    }
+    if (tell.responsible === "settled" && t.trusted && t.phone) { const text = `Settled ✓ ${t.id} · ${t.flat}: the guest confirmed it works. Thank you.`; if (t.whatsapp && whatsapp?.ready) await whatsapp.send(t.phone, text).catch(() => {}); else if (sms.ready) await sms.send(t.phone, text).catch(() => {}); }
+    if (tell.responsible === "reopened") await deliver(w, cases, t, { reopened: true });
+    if (tell.owner) await tellOwner(w, t, tell.owner);
+    return { ok: true, status: t.status };
+  }
+  const ticketView = (cases, t) => ({ id: t.id, title: t.title, flat: t.flat, quote: t.quote, role: t.role, to: t.to, status: t.status, statusText: STATUS[t.status], photos: photosOf(cases, t).length, note: t.note || "", at: t.at });
   const send = (res, status, body, type = "application/json") => { res.writeHead(status, { ...SECURITY, "content-type": type, "cache-control": "no-store" }); res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
   const body = (req, limit = 4096) => new Promise((done, fail) => { let s = ""; req.on("data", (c) => { s += c; if (s.length > limit) { fail(new Error("too large")); req.destroy(); } }); req.on("end", () => { try { done(s ? JSON.parse(s) : {}); } catch { fail(new Error("not JSON")); } }); req.on("error", fail); });
 
@@ -204,6 +259,38 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         if (subject?.startsWith("owner:")) res.setHeader("set-cookie", sessions.cookie({ role: "owner", id: subject.slice(6) }));   // the owner's portal opens only after the code
         return send(res, 200, { pass, ...(subject?.startsWith("owner:") ? { owner: subject.slice(6) } : {}) });
       }
+      const tk = url.pathname.match(/^\/api\/tickets\/([a-f0-9]{24})(?:\/(done|reject)|\/photo\/(\d{1,2}))?$/);
+      if (tk) { // the ticket page of the responsible person: the token in the link is the key, nothing else is needed
+        live ||= start(); const { w, cases } = await live, t = w.tickets.find((x) => x.token === tk[1]);
+        if (!t) return send(res, 404, { error: "This ticket is not known (any more)." });
+        if (tk[3] !== undefined && req.method === "GET") { const file = photosOf(cases, t)[Number(tk[3])], path = file && join(placesDir, t.unit, "photos", file); if (!path || !existsSync(path)) return send(res, 404, { error: "No such photo." }); return send(res, 200, readFileSync(path), TYPES[extname(path)] || "image/jpeg"); }
+        if (tk[2] && req.method === "POST") { const data = await body(req), out = await ticketStep(w, cases, t, tk[2], { note: String(data.note || ""), via: "ticket page" }); return send(res, out.ok ? 200 : 409, out.ok ? ticketView(cases, t) : { error: `This ticket is already ${STATUS[t.status]}.`, ...ticketView(cases, t) }); }
+        if (!tk[2] && req.method === "GET") return send(res, 200, ticketView(cases, t));
+        return send(res, 405, { error: "This method is not supported here." });
+      }
+      if (url.pathname === "/api/guest/photo" && req.method === "POST") { // a photo of the problem, from the guest's app
+        live ||= start(); const { w, cases } = await live, r = reservation(w, url.searchParams.get("reservation") || "");
+        if (!r) return send(res, 404, { error: "No booking found for that guest." });
+        if (!ownStay(me, w, r)) return deny(res);
+        const buf = await raw(req, 8 * 1024 * 1024), mime = sniff(buf);
+        if (!mime) return send(res, 415, { error: "Please send a JPEG, PNG or WebP photo." });
+        const dir = join(placesDir, r.unitResourceId, "photos"), file = `${randomBytes(8).toString("hex")}.${mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg"}`;
+        mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, file), buf);
+        const c = cases.filter((x) => x.reservation === r.resourceId && x.status !== "done" && x.category !== "notice").sort((a, b) => b.openedAt - a.openedAt)[0];
+        if (!c) { pendingPhotos.set(r.resourceId, [...(pendingPhotos.get(r.resourceId) || []), file]); return send(res, 201, { attached: null, kept: true }); }
+        (c.photos ||= []).push(file); c.timeline.push({ at: w.now, kind: "photo", by: guestName(r), text: "Sent a photo of the problem." });
+        for (const t of w.tickets.filter((x) => x.caseId === c.id && ["open", "claimed"].includes(x.status) && x.trusted && x.whatsapp)) if (whatsapp?.ready) await whatsapp.sendImage(t.phone, abs(`api/tickets/${t.token}/photo/${c.photos.length - 1}`), `New photo from the guest · ${t.flat}`).catch(() => {});
+        return send(res, 201, { attached: c.id, photos: c.photos.length });
+      }
+      if (url.pathname === "/api/me/guest/confirm" && req.method === "POST") { // "it works" / "still broken" after someone said it is fixed
+        live ||= start(); const { w, cases } = await live, data = await body(req), c = cases.find((x) => x.id === String(data.case || "")), r = c?.reservation && reservation(w, c.reservation);
+        if (!c || !r) return send(res, 404, { error: "Unknown problem." });
+        if (!ownStay(me, w, r)) return deny(res);
+        const claimed = w.tickets.filter((t) => t.caseId === c.id && t.status === "claimed");
+        if (!claimed.length) { await guestSays(r, data.works ? "It works again now, thank you." : "It is still not working.", "app"); return send(res, 200, { ok: true }); }
+        for (const t of claimed) await ticketStep(w, cases, t, data.works ? "works" : "broken", { via: "app" });
+        return send(res, 200, { ok: true, status: claimed[0].status });
+      }
       if (url.pathname === "/api/people" && req.method === "GET") { live ||= start(); const { w } = await live; return send(res, 200, people(w)); }
       if (url.pathname.startsWith("/api/me/")) {
         live ||= start(); const { w, cases } = await live, q = url.searchParams, who = url.pathname.slice(8);
@@ -215,8 +302,9 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
           const mine = me?.role === "guest" ? staysOf(w, me.id) : [], rid = q.get("r") || mine[0]?.resourceId || "", r = reservation(w, rid);
           if (r && !ownStay(me, w, r)) return deny(res);
           const view = guestView(w, cases, rid);
-          if (view) view.stays = mine.map((x) => ({ id: x.resourceId, flat: w.units.find((u) => u.resourceId === x.unitResourceId)?.name || "", now: inStay(w, x), from: x.arrivalDate, to: x.departureDate })); if (!view) return send(res, 404, { error: "Nobody is known by that." }); if (!passes.allowed(req.headers["x-settled-pass"], `guest:${view.reservation}`)) { view.locked = true; view.wayIn = []; } for (const p of view.problems) p.notified = w.tickets.filter((t) => t.caseId === p.id).map(({ to, role, via, at }) => ({ to, role: ROLES[role], via, at })); return send(res, 200, view); }
+          if (view) view.stays = mine.map((x) => ({ id: x.resourceId, flat: w.units.find((u) => u.resourceId === x.unitResourceId)?.name || "", now: inStay(w, x), from: x.arrivalDate, to: x.departureDate })); if (!view) return send(res, 404, { error: "Nobody is known by that." }); if (!passes.allowed(req.headers["x-settled-pass"], `guest:${view.reservation}`)) { view.locked = true; view.wayIn = []; } for (const p of view.problems) { p.notified = w.tickets.filter((t) => t.caseId === p.id).map(({ to, role, via, at }) => ({ to, role: ROLES[role], via, at })); const cl = w.tickets.find((t) => t.caseId === p.id && t.status === "claimed"); p.claim = cl ? { by: cl.to, at: cl.claimedAt } : null; p.photos = (cases.find((c) => c.id === p.id)?.photos || []).length; } return send(res, 200, view); }
         const view = who === "guest" ? null : who === "owner" ? ownerView(w, cases, ownerName) : who === "field" ? fieldView(w, cases, q.get("name") || "") : null;
+        if (view && who === "owner") { const mine = new Set(view.flats.map((f) => f.id)); view.tickets = w.tickets.filter((t) => mine.has(t.unit)).sort((a, b) => b.at - a.at).map((t) => ticketView(cases, t)); }
         return view ? send(res, 200, view) : send(res, 404, { error: "Nobody is known by that." });
       }
       if (url.pathname === "/api/guest/message" && req.method === "POST") {
@@ -242,6 +330,17 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         if (!signedByVonage(req.headers.authorization, rawBody, signatureSecret) && !sameSecret(url.searchParams.get("secret"), webhookSecret)) return send(res, 401, { error: "Not signed." });
         let m; try { m = JSON.parse(rawBody.toString("utf8")); } catch { return send(res, 400, { error: "not JSON" }); }
         live ||= start(); const { w, cases } = await live, from = String(m.from || "");
+        {
+          const said = m.message_type === "reply" ? String(m.reply?.id || "") : m.message_type === "button" ? String(m.button?.payload || "") : "";
+          const tapped = said.match(/^(done|reject|works|broken):([a-f0-9]{24})$/), byText = !tapped && m.message_type === "text" ? replyAction(m.text) : null;
+          let t = tapped && w.tickets.find((x) => x.token === tapped[2]);
+          if (!t && byText) t = [...w.tickets].reverse().find((x) => ["open", "claimed", "rejected"].includes(x.status) && sameNumber(x.phone, from));
+          const action = tapped ? tapped[1] : byText?.action;
+          if (t && action) {
+            const isHelper = sameNumber(t.phone, from), isGuest = sameNumber(reservation(w, t.reservation || "")?.guest?.phone, from);
+            if ((["done", "reject"].includes(action) && isHelper) || (["works", "broken"].includes(action) && isGuest)) { const out = await ticketStep(w, cases, t, action, { note: byText?.note || "", via: "WhatsApp" }); return send(res, 200, { ok: true, ticket: t.id, ...out }); }
+          }
+        }
         const r = w.reservations.filter((x) => sameNumber(x.guest?.phone, from)).sort((a, b) => inStay(w, b) - inStay(w, a))[0] || bookingOf(w, cases, { reservation: whatsappGuest }) || bookingOf(w, cases, { case: "S01" });
         let text = m.message_type === "text" ? String(m.text || "") : "", via = "WhatsApp";
         if (m.message_type === "audio" && m.audio?.url && listen && whatsapp) { const voice = await whatsapp.fetchMedia(m.audio.url, 6 * 1024 * 1024), mime = sniffAudio(voice); if (mime) { text = (await listen(voice, mime, { language: languageOf(w, r) })).text; via = "WhatsApp voice"; } }
@@ -453,5 +552,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const env = process.env, voice = env.GRADIUM_API_KEY && !fake ? { listen: createListener({ apiKey: env.GRADIUM_API_KEY }).listen, speak: createSpeaker({ apiKey: env.GRADIUM_API_KEY }).speak } : {};
   const whatsapp = createWhatsApp({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_WHATSAPP_NUMBER });
   const sms = createSms({ apiKey: fake ? "" : env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_SMS_FROM || "Settled" }), verify = createVerify({ apiKey: fake ? "" : env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET });
-  createServer(createApp({ decide, write, ...voice, whatsapp, sms, verify, vectorise: env.F13_BASE_URL && env.F13_API_KEY && !fake ? nodeVectoriser(env).vectorise : null, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "", whatsappGuest: env.WHATSAPP_GUEST || "" })).listen(port, host, () => console.log(`Settled is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
+  createServer(createApp({ decide, write, ...voice, whatsapp, sms, verify, publicUrl: env.PUBLIC_URL || "", vectorise: env.F13_BASE_URL && env.F13_API_KEY && !fake ? nodeVectoriser(env).vectorise : null, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "", whatsappGuest: env.WHATSAPP_GUEST || "" })).listen(port, host, () => console.log(`Settled is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
 }

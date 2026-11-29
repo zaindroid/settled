@@ -454,3 +454,42 @@ test("live navigation: a route through the doorways, the next move in words, and
   assert.equal(lost.look, true); assert.match(lost.say, /is in the bathroom/);
   assert.equal((await said("I am in the kitchen")).room, true);
 });
+
+test("a complaint becomes a ticket on the plumber's WhatsApp with Done and Reject; the guest confirms; it settles", async () => {
+  const { createApp } = await import("../server.mjs"); const http = await import("node:http");
+  const { mkdtempSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "settled-")), sent = [];
+  const whatsapp = { ready: true, send: async (to, text) => (sent.push({ by: "wa", to, text }), { sent: true }), sendButtons: async (to, text, buttons) => (sent.push({ by: "wa", to, text, buttons: buttons.map((b) => b.id) }), { sent: true }), sendImage: async (to, url) => (sent.push({ by: "wa", to, image: url }), { sent: true }), fetchMedia: async () => Buffer.alloc(0) };
+  const sms = { ready: true, send: async (to, text) => (sent.push({ by: "sms", to, text }), { sent: true }) };
+  const app = createApp({ decide: fakeDecide, whatsapp, sms, webhookSecret: "s3", publicUrl: "https://demo.example/x", placesDir: join(dir, "places"), unitsFile: join(dir, "units.json") });
+  const server = http.createServer(app).listen(0); await new Promise((r) => server.once("listening", r));
+  const base = `http://127.0.0.1:${server.address().port}`, post = async (path, json) => { const x = await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(json) }); return [x.status, await x.json()]; };
+  const OWNER = "+49 170 0000001", GUEST = "+49 170 0000002", PLUMBER = "+49 170 0000003", digits = (p) => p.replace(/\D/g, "");
+  try {
+    const [, home] = await post("/api/units", { name: "Ticket Test Flat", owner: "Tess Owner", ownerPhone: OWNER, guestName: "Gina Guest", guestPhone: GUEST, rooms: ["Living room", "Bathroom"], demo: true });
+    await post(`/api/units/${home.unit}/home/contacts`, { role: "plumber", name: "Pete Plumber", phone: PLUMBER, whatsapp: true });
+    const [, said] = await post("/api/guest/message", { reservation: home.guest, text: "It is very cold in here and the shower has no hot water." });
+    assert.ok(said.cases.length > 0);
+    const toPlumber = sent.find((m) => digits(m.to) === digits(PLUMBER) && m.buttons);
+    assert.ok(toPlumber, "the plumber gets the ticket on WhatsApp");
+    assert.match(toPlumber.text, /Plumber needed: Flat is cold, no hot water\nTicket Test Flat\nGuest: "It is very cold in here.*"\nDone or reject: https:\/\/demo\.example\/x\/ticket\.html\?t=[a-f0-9]{24}/);
+    const token = toPlumber.buttons[0].split(":")[1];
+    assert.deepEqual(toPlumber.buttons, [`done:${token}`, `reject:${token}`]);
+    assert.ok(sent.some((m) => m.by === "sms" && digits(m.to) === digits(OWNER) && /has the ticket/.test(m.text)), "the owner is told by text");
+    assert.ok(!sent.some((m) => /Haustechnik|Kowalczyk/.test(m.to)), "nobody from the demo data is messaged");
+    // a wrong phone cannot press the plumber's button
+    assert.equal((await post("/webhooks/whatsapp?secret=s3", { from: digits(GUEST), message_type: "reply", reply: { id: `done:${token}` } }))[1].ticket, undefined);
+    const [, done] = await post("/webhooks/whatsapp?secret=s3", { from: digits(PLUMBER), message_type: "reply", reply: { id: `done:${token}`, title: "Done ✓" } });
+    assert.equal(done.status, "claimed");
+    assert.ok(sent.some((m) => digits(m.to) === digits(GUEST) && m.buttons?.[0] === `works:${token}`), "the guest is asked on WhatsApp whether it works");
+    const [, view] = await fetch(`${base}/api/me/guest?r=${home.guest}`).then(async (x) => [x.status, await x.json()]);
+    assert.equal(view.problems[0].claim.by, "Pete Plumber", "and in the app");
+    const [, page] = await fetch(`${base}/api/tickets/${token}`).then(async (x) => [x.status, await x.json()]);
+    assert.equal(page.status, "claimed");
+    const [, ok] = await post("/api/me/guest/confirm", { case: view.problems[0].id, works: true });
+    assert.equal(ok.status, "settled");
+    assert.ok(sent.some((m) => digits(m.to) === digits(PLUMBER) && /^Settled ✓/.test(m.text || "")), "the plumber hears it is settled");
+    assert.ok(sent.some((m) => m.by === "sms" && digits(m.to) === digits(OWNER) && /settled ✓/.test(m.text)), "and the owner");
+    assert.equal((await post(`/api/tickets/${token}/reject`, {}))[0], 409, "a settled ticket cannot be rejected");
+  } finally { server.close(); }
+});

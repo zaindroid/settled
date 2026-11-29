@@ -42,8 +42,9 @@ function status(p) {
     el("div", { class: "prog" }, p.steps.map((s) => el("i", { "data-s": s.state }))),
     step ? el("div", { class: "now" }, el("span", { class: "dot" }), el("span", { class: "clamp1", text: step.text })) : null,
     p.notified?.length ? el("div", { class: "notified" }, "🔔", el("span", { class: "clamp1" }, el("b", { text: p.notified[0].to }), ` notified${p.notified[0].via === "WhatsApp" ? " on WhatsApp" : ""}`)) : null,
-    fixFor(p.title) ? el("button", { class: "b ok fixit", type: "button", text: `🛠 Fix it with me`, onclick: () => fixGo(fixFor(p.title)) }) : null,
-    p.canConfirm ? el("div", { class: "btns" }, el("button", { class: "b ok", type: "button", text: "It works ✓", onclick: () => say("It works again now, thank you.") }), el("button", { class: "b no", type: "button", text: "Still broken", onclick: () => say("It is still not working.") })) : null);
+    p.claim ? el("div", { class: "claim" }, el("b", { text: `${p.claim.by} says it's fixed.` }), " Does it work now?", el("div", { class: "btns" }, el("button", { class: "b ok", type: "button", text: "It works ✓", onclick: () => confirmFix(p, true) }), el("button", { class: "b no", type: "button", text: "Still broken", onclick: () => confirmFix(p, false) }))) : null,
+    !p.claim && fixFor(p.title) ? el("button", { class: "b ok fixit", type: "button", text: `🛠 Fix it with me`, onclick: () => fixGo(fixFor(p.title)) }) : null,
+    !p.claim && p.canConfirm ? el("div", { class: "btns" }, el("button", { class: "b ok", type: "button", text: "It works ✓", onclick: () => say("It works again now, thank you.") }), el("button", { class: "b no", type: "button", text: "Still broken", onclick: () => say("It is still not working.") })) : null);
 }
 
 function paint() {
@@ -100,6 +101,20 @@ function unlockSheet() {
   sheet("Check it is you", note, sendCode, form);
 }
 async function load() { v = await (async () => { const res = await fetch(`api/me/guest?r=${encodeURIComponent(r)}`, { headers: pass ? { "x-settled-pass": pass } : {} }); const d = await res.json(); if (!res.ok) throw new Error(d.error || "That did not work."); return d; })(); kit ||= await api(`api/units/${encodeURIComponent(v.unit)}/home?for=guest`).catch(() => ({ spots: [] })); $("me").textContent = initials(v.guest); r ||= v.reservation; paint(); }
+
+async function confirmFix(p, works) {
+  busy = true;
+  try { await api("api/me/guest/confirm", { method: "POST", json: { case: p.id, works } }); toast(works ? "Settled ✓ Thank you." : "Sorry. We sent them back."); } catch (e) { toast(e.message); }
+  busy = false; await load();
+}
+// a photo of the problem goes with the complaint to whoever fixes it
+async function sendPhoto(file) {
+  if (!file) return;
+  toast("Sending the photo…");
+  try { const res = await fetch(`api/guest/photo?reservation=${encodeURIComponent(r)}`, { method: "POST", body: file }); const d = await res.json(); if (!res.ok) throw new Error(d.error); toast(d.attached ? "Photo added to your problem" : "Photo kept. Now tell us what's wrong."); } catch (e) { toast(e.message || "The photo did not go through."); }
+  await load();
+}
+$("photo").addEventListener("change", (e) => { sendPhoto(e.target.files[0]); e.target.value = ""; });
 
 async function send(call, aloud) {
   busy = true; $("say").placeholder = "one sec…";

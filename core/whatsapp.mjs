@@ -84,14 +84,15 @@ export function createWhatsApp({ apiKey, apiSecret, from, fetchImpl = fetch, gap
   let last = 0, chain = Promise.resolve();
   const ready = !!(apiKey && apiSecret && from);
   const auth = "Basic " + Buffer.from(`${apiKey}:${apiSecret}`).toString("base64");
-  function send(to, text) {
+  /** One message of any kind, queued so at most one goes out a second. */
+  function post(to, message) {
     if (!ready) return Promise.resolve({ sent: false, reason: "WhatsApp is not set up." });
     const job = chain.then(async () => {
       const wait = last + gapMs - Date.now();
       if (wait > 0) await sleep(wait);
       last = Date.now();
       const res = await fetchImpl(url, { method: "POST", headers: { authorization: auth, "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ from: digits(from), to: digits(to), message_type: "text", text: String(text).slice(0, 1000), channel: "whatsapp" }), signal: AbortSignal.timeout(20000) });
+        body: JSON.stringify({ from: digits(from), to: digits(to), channel: "whatsapp", ...message }), signal: AbortSignal.timeout(20000) });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(`Vonage ${res.status}: ${String(json.title || json.detail || "the message was not accepted").slice(0, 200)}`);
       return { sent: true, id: json.message_uuid || null };
@@ -111,7 +112,13 @@ export function createWhatsApp({ apiKey, apiSecret, from, fetchImpl = fetch, gap
     if (data.length > limit) throw new Error("The media file is too large.");
     return data;
   }
-  return { send, fetchMedia, ready };
+  const send = (to, text) => post(to, { message_type: "text", text: String(text).slice(0, 1000) });
+  /** A photo by its public https address, with a short caption. */
+  const sendImage = (to, imageUrl, caption = "") => post(to, { message_type: "image", image: { url: imageUrl, caption: String(caption).slice(0, 900) } });
+  /** A message with up to three reply buttons: [{id, title}]. The tap comes back to the inbound webhook as a reply with that id. */
+  const sendButtons = (to, text, buttons) => post(to, { message_type: "custom", custom: { type: "interactive", interactive: { type: "button", body: { text: String(text).slice(0, 1000) },
+    action: { buttons: buttons.slice(0, 3).map((b) => ({ type: "reply", reply: { id: String(b.id).slice(0, 256), title: String(b.title).slice(0, 20) } })) } } } });
+  return { send, sendImage, sendButtons, fetchMedia, ready };
 }
 
 /**
