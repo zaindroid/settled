@@ -100,8 +100,10 @@ function flat(c) {
   }).catch(() => { /* a case that only exists in the replay has no guide: the panel shows without the model */ });
 }
 
+// the pack names the sender of a guest message only as "guest": the name comes from the case that took it
+const guestOf = (step) => step.board.cases.find((c) => c.situation === step.situation && c.guest && c.timeline.some((t) => t.kind === "guest" && new Date(t.at).getTime() === new Date(step.at).getTime()))?.guest || "guest";
 function feed(step) {
-  const row = el("div", { class: `ev${step.fired ? "" : " skip"}` }, el("span", { class: "when", text: hhmm(step.at) }), el("span", { class: "who", text: step.by.replace(/^guest \((.+)\)$/, "$1") }), el("span", { class: "kind", text: step.kind.replace(/_/g, " ") }), el("span", { class: "text", text: String(step.text).replace(/^If [^:]+:\s*/, "") }));
+  const row = el("div", { class: `ev${step.fired ? "" : " skip"}` }, el("span", { class: "when", text: hhmm(step.at) }), el("span", { class: "who", text: step.by === "guest" ? guestOf(step) : step.by.replace(/^guest \((.+)\)$/, "$1") }), el("span", { class: "kind", text: step.kind.replace(/_/g, " ") }), el("span", { class: "text", text: String(step.text).replace(/^If [^:]+:\s*/, "") }));
   if (at === 0) $("feed").replaceChildren(row); else $("feed").prepend(row);
 }
 function changed(b) {
