@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light">
+<title>Settled</title><link rel="icon" href="data:,"><link rel="stylesheet" href="board.css">
+</head>
+<body>
+<header class="nav">
+  <a class="mark" href="./">Settled</a>
+  <span class="role">Team desk</span>
+  <span class="now" id="now"></span>
+  <span class="grow"></span>
+  <a class="ghost" href="./">Switch person</a>
+  <button class="ghost" id="demo" type="button">Replay Saturday</button>
+</header>
+<main id="view" class="view"><p class="quiet">Reading the day…</p></main>
+<footer class="player" id="player" hidden>
+  <button class="pp" id="pp" type="button" aria-label="Pause"></button>
+  <div class="ptime"><b id="ptime">10:00</b><span id="pday">Sat</span></div>
+  <div class="pevent" aria-live="polite"><span class="who" id="pwho"></span><span class="what" id="pwhat">The rest of Saturday, event by event.</span></div>
+  <div class="track"><i id="pbar"></i></div>
+  <label class="pspeed">Speed <select id="pspeed"><option value="2400">Slow</option><option value="1300" selected>Normal</option><option value="500">Fast</option></select></label>
+  <button class="ghost light" id="pexit" type="button">End replay</button>
+</footer>
+<script type="module" src="board.js"></script>
+</body>
+</html>

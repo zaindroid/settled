@@ -30,15 +30,13 @@ const row = (c, cls = "") => el("button", { class: `rowc ${cls}${flashed.has(c.i
 function today(b) {
   const openCases = b.cases.filter((c) => c.status !== "done"), mine = openCases.filter((c) => c.needsPerson.length), found = openCases.filter((c) => c.proactive && !c.needsPerson.length);
   const moving = openCases.filter((c) => !mine.includes(c) && !found.includes(c)), done = b.cases.filter((c) => c.status === "done");
-  const n = (x, one, many) => [el("span", { class: "serif", text: String(x) }), ` ${x === 1 ? one : many}`];
-  const head = inReplay()
-    ? el("h1", null, n(openCases.length, "case", "cases"), " still open. ", n(done.length, "is", "are"), " settled, with proof.")
-    : el("h1", null, n(mine.length, "decision is", "decisions are"), " yours. ", n(b.cases.filter((c) => c.proactive).length, "problem", "problems"), " nobody has reported yet.");
+  const stat = (n, label, cls) => el("div", { class: `stat ${cls}` }, el("b", { text: String(n) }), el("span", { text: label }));
+  const head = el("div", { class: "stats" }, stat(mine.length, inReplay() ? "decided as recommended" : "yours to decide", "you"), stat(b.cases.filter((c) => c.proactive).length, "found before anyone wrote", "found"), stat(moving.length + found.length, "in motion", ""), stat(done.length, "settled, with proof", "ok"));
   const groups = new Map();
   for (const c of moving) { const k = c.place || "Other"; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
   const worst = (list) => Math.min(...list.map((c) => RANK[c.urgency]));
   $("view").replaceChildren(...[
-    el("section", { class: "brief" }, head, el("p", { class: "sub", text: inReplay() ? `Everything safe was done without a person: ${b.counts.actions} messages, jobs, calls and holds so far. Decisions are taken as recommended while the day replays.` : `${openCases.length} guests need something. Settled has already answered them, created the jobs and called the technicians. What is left for a person is below.` })),
+    el("section", { class: "brief" }, head, el("p", { class: "sub", text: inReplay() ? `Replay: ${b.counts.actions} messages, jobs, calls and holds done without a person so far. Decisions are taken as recommended.` : "Settled has answered the guests, created the jobs and called the technicians. What needs a person is first." })),
     mine.length ? el("section", { class: "section" }, el("h2", null, "Yours to decide", el("span", { text: "prepared, one tap each" })), el("div", { class: "decisions" }, mine.sort((a, b2) => RANK[a.urgency] - RANK[b2.urgency]).map((c) => { const d = c.needsPerson[0]; return el("article", { class: "decision" },
       el("div", { class: "who" }, el("span", { class: `dot ${c.urgency}` }), [c.guest, c.unit].filter(Boolean).join(" · ")), el("div", { class: "ask", text: d.text }), el("div", { class: "rec" }, el("b", { text: "Recommended" }), d.recommend || "No recommendation."),
       el("div", { class: "row" }, el("button", { class: "btn", type: "button", text: "Approve", onclick: async () => { flashed = new Set([c.id]); live = await api(`api/cases/${c.id}/approve`, { method: "POST", json: { step: d.step } }); show(); } }), el("button", { class: "btn soft", type: "button", text: c.title, onclick: () => open(c.id) }))); }))) : null,

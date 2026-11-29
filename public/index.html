@@ -5,21 +5,12 @@
 <title>Settled</title><link rel="icon" href="data:,"><link rel="stylesheet" href="board.css">
 </head>
 <body>
-<header class="nav">
-  <a class="mark" href="#/">Settled</a>
-  <span class="now" id="now"></span>
-  <span class="grow"></span>
-  <button class="ghost" id="demo" type="button">Replay Saturday</button>
-</header>
-<main id="view" class="view"><p class="quiet">Reading the day…</p></main>
-<footer class="player" id="player" hidden>
-  <button class="pp" id="pp" type="button" aria-label="Pause"></button>
-  <div class="ptime"><b id="ptime">10:00</b><span id="pday">Sat</span></div>
-  <div class="pevent" aria-live="polite"><span class="who" id="pwho"></span><span class="what" id="pwhat">The rest of Saturday, event by event.</span></div>
-  <div class="track"><i id="pbar"></i></div>
-  <label class="pspeed">Speed <select id="pspeed"><option value="2400">Slow</option><option value="1300" selected>Normal</option><option value="500">Fast</option></select></label>
-  <button class="ghost light" id="pexit" type="button">End replay</button>
-</footer>
-<script type="module" src="board.js"></script>
+<header class="nav"><a class="mark" href="./">Settled</a><span class="grow"></span></header>
+<main class="door">
+  <h1>Who is using Settled?</h1>
+  <p class="lead">Everyone sees the same cases, cut for what they need. Pick a person to open their app.</p>
+  <div class="doors" id="doors"><p class="quiet">One moment…</p></div>
+</main>
+<script type="module" src="signin.js"></script>
 </body>
 </html>

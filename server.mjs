@@ -25,6 +25,7 @@ import { createGenerator } from "./core/generate.mjs";
 import { createWriter } from "./core/write.mjs";
 import { guideFor, direction, placeAt, roomSaid, checkPhoto } from "./core/guide.mjs";
 import { createPositions } from "./core/position.mjs";
+import { people, guestView, ownerView, ownerAnswers, fieldView } from "./core/views.mjs";
 import { see, createLandmarks, createSteadier } from "./core/see.mjs";
 import { createPlans, roomsOf } from "./core/place.mjs";
 import { outlineOf } from "./core/position.mjs";
@@ -100,6 +101,15 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         let i = -1, timer = null; const put = (name, data) => res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
         const next = () => { i++; if (i >= run.steps.length) { put("end", { steps: run.steps.length }); return res.end(); } put("step", { index: i, of: run.steps.length, ...run.steps[i] }); timer = setTimeout(next, speed); };
         put("start", run.start); timer = setTimeout(next, speed); req.on("close", () => clearTimeout(timer)); return;
+      }
+      // ---- what each kind of person sees ----
+      if (url.pathname === "/api/people" && req.method === "GET") { live ||= start(); const { w } = await live; return send(res, 200, people(w)); }
+      if (url.pathname.startsWith("/api/me/")) {
+        live ||= start(); const { w, cases } = await live, q = url.searchParams, who = url.pathname.slice(8);
+        if (who === "owner/answer" && req.method === "POST") { const data = await body(req); return ownerAnswers(w, cases, String(data.owner || ""), { case: String(data.case || ""), step: String(data.step || ""), yes: data.yes === true, note: String(data.note || "") }) ? send(res, 200, ownerView(w, cases, String(data.owner))) : send(res, 404, { error: "Nothing is waiting for that answer." }); }
+        if (req.method !== "GET") return send(res, 405, { error: "This method is not supported here." });
+        const view = who === "guest" ? guestView(w, cases, q.get("r") || "") : who === "owner" ? ownerView(w, cases, q.get("name") || "") : who === "field" ? fieldView(w, cases, q.get("name") || "") : null;
+        return view ? send(res, 200, view) : send(res, 404, { error: "Nobody is known by that." });
       }
       if (url.pathname === "/api/guest/message" && req.method === "POST") {
         live ||= start(); const { w, cases } = await live, data = await body(req), r = bookingOf(w, cases, data), text = String(data.text || "").trim();
