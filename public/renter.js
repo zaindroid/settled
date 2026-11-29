@@ -6,7 +6,13 @@ import { record, stopPlaying } from "./audio.js";
 const r = new URLSearchParams(location.search).get("r") || "";
 const day = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).toLowerCase();
 const initials = (n) => n.split(/\s+/).slice(0, 2).map((w) => w[0]).join("");
-let v = null, reply = null, replySpots = [], kit = null, busy = false, rec = null;
+let v = null, reply = null, replySpots = [], replyFix = null, kit = null, busy = false, rec = null;
+// "Fix it with me": the voice guide walks the renter to the spot and through the steps
+const FIX_OF = [[/hot water|shower|warmwasser/i, "hot_water"], [/heat|heizung|cold/i, "heating"], [/internet|wi-?fi|router/i, "router"], [/power|strom|electric/i, "power"], [/leak|wasser läuft/i, "leak"]];
+const fixFor = (title) => { const id = (FIX_OF.find(([re]) => re.test(title)) || [])[1]; return id && (kit?.fixes || []).find((f) => f.id === id); };
+const here = () => encodeURIComponent(location.pathname.split("/").pop() + location.search);
+async function fixGo(f) { const r2 = await api(`api/units/${encodeURIComponent(v.unit)}/fix`, { method: "POST", json: { fix: f.id, reservation: v.reservation } }); location.href = `${r2.guide}&back=${here()}`; }
+const fixButtons = (list, cls = "pill") => list.map((f) => el("button", { class: cls, type: "button", onclick: () => fixGo(f) }, `${f.icon} ${f.title}`));
 
 const toast = (text) => { const t = el("div", { class: "toast", text }); document.body.append(t); setTimeout(() => t.remove(), 2200); };
 // Every answer is spoken. Phones only play sound after a tap, so the first tap unlocks one player for all later answers.
@@ -36,6 +42,7 @@ function status(p) {
     el("div", { class: "prog" }, p.steps.map((s) => el("i", { "data-s": s.state }))),
     step ? el("div", { class: "now" }, el("span", { class: "dot" }), el("span", { class: "clamp1", text: step.text })) : null,
     p.notified?.length ? el("div", { class: "notified" }, "🔔", el("span", { class: "clamp1" }, el("b", { text: p.notified[0].to }), ` notified${p.notified[0].via === "WhatsApp" ? " on WhatsApp" : ""}`)) : null,
+    fixFor(p.title) ? el("button", { class: "b ok fixit", type: "button", text: `🛠 Fix it with me`, onclick: () => fixGo(fixFor(p.title)) }) : null,
     p.canConfirm ? el("div", { class: "btns" }, el("button", { class: "b ok", type: "button", text: "It works ✓", onclick: () => say("It works again now, thank you.") }), el("button", { class: "b no", type: "button", text: "Still broken", onclick: () => say("It is still not working.") })) : null);
 }
 
@@ -43,10 +50,10 @@ function paint() {
   const open = v.problems.filter((p) => p.status !== "done"), p = open[0], settled = v.problems.filter((x) => x.status === "done");
   const tiles = [
     ["🔎", "Find", () => findSheet()],
-    ["🔑", "Get in", () => sheet("Getting in", ...v.wayIn.map((s, i) => el("div", { class: "step" }, el("span", { class: "n", text: String(i + 1) }), el("div", null, el("b", { text: s.name }), expandable(s.how, "s")))))],
+    v.wayIn.length ? ["🔑", "Get in", () => sheet("Getting in", ...v.wayIn.map((s, i) => el("div", { class: "step" }, el("span", { class: "n", text: String(i + 1) }), el("div", null, el("b", { text: s.name }), expandable(s.how, "s")))))] : null,
     ["💬", "Chat", () => sheet("Messages", ...v.thread.slice(-12).map((m) => el("div", { class: `msg${m.mine ? " out" : ""}` }, el("span", { class: "by", text: `${m.mine ? "you" : m.who} · ${m.time}` }), expandable(m.text, ""))))],
     p?.guide ? ["📍", "Guide", `guide.html?case=${encodeURIComponent(p.id)}`] : null,
-    p ? ["🏠", "My flat", `api/cases/${encodeURIComponent(p.id)}/twin`] : null,
+    ["🏠", "My flat", `api/units/${encodeURIComponent(v.unit)}/twin`],
   ].filter(Boolean);
   $("view").replaceChildren(el("div", { class: "renter" }, el("div", { class: "app" },
     el("h1", { class: "hi" }, "hey ", el("i", { class: "serif", text: v.first.toLowerCase() })),
@@ -54,10 +61,10 @@ function paint() {
     p ? status(p) : settled.length ? el("article", { class: "card lime" }, el("div", { class: "done-ok" }, el("span", { class: "ic", text: "✓" }), el("div", null, el("b", { text: "all good" }), el("div", { class: "s clamp1", text: `${settled[0].title} · settled` }))))
       : el("article", { class: "card" }, el("div", { class: "t", text: v.state === "before" ? "see you soon" : "all quiet" }), el("div", { class: "s", text: "Anything off? Just say it." })),
     open.slice(1).map((x) => el("article", { class: "card" }, el("div", { class: "row" }, el("span", { class: "chip wait", text: "also" }), el("b", { class: "clamp1", text: x.title })))),
-    reply ? el("div", { class: "reply" }, el("span", { class: "by", text: "settled" }), expandable(reply, ""), replySpots.length ? el("div", { class: "spotchips" }, replySpots.map((s) => el("button", { class: "pill lime", type: "button", text: `📍 ${s.name}`, onclick: () => findSheet(s.id) }))) : null) : null,
+    reply ? el("div", { class: "reply" }, el("span", { class: "by", text: "settled" }), expandable(reply, ""), replyFix ? el("div", { class: "spotchips" }, el("button", { class: "pill dark", type: "button", text: `🛠 Fix it with me: ${replyFix.title}`, onclick: () => fixGo(replyFix) })) : null, replySpots.length ? el("div", { class: "spotchips" }, replySpots.map((s) => el("button", { class: "pill lime", type: "button", text: `📍 ${s.name}`, onclick: () => findSheet(s.id) }))) : null) : null,
     el("div", { class: "tiles" }, tiles.map(([ic, name, go]) => typeof go === "string"
-      ? el("a", { class: "tile", href: go, ...(go.startsWith("api/") ? { target: "_blank", rel: "noopener" } : {}) }, el("span", { class: "ic", text: ic }), name)
-      : el("button", { class: "tile", type: "button", onclick: go }, el("span", { class: "ic", text: ic }), name)))),
+      ? el("a", { class: "tile", "data-k": name, href: go, ...(go.startsWith("api/") ? { target: "_blank", rel: "noopener" } : {}) }, el("span", { class: "ic", text: ic }), name)
+      : el("button", { class: "tile", "data-k": name, type: "button", onclick: go }, el("span", { class: "ic", text: ic }), name)))),
     side()));
 }
 
@@ -65,6 +72,7 @@ function paint() {
 function side() {
   const spots = kit?.spots || [];
   return el("aside", { class: "side" },
+    kit?.fixes?.length ? el("section", { class: "panel" }, el("h3", { text: "Fix it with me" }), el("div", { class: "spotchips" }, fixButtons(kit.fixes))) : null,
     el("section", { class: "panel" }, el("h3", { text: "Find" }), spots.length ? spots.map((s) => el("div", { class: "srow" }, el("div", null, el("b", { text: s.name }), s.note ? el("div", { class: "s clamp", text: s.note }) : null), s.guide ? el("button", { class: "pill lime", type: "button", text: "Guide me", onclick: () => findGo(s) }) : null)) : el("p", { class: "s", text: "Nothing set up yet. Just ask." })),
     el("section", { class: "panel" }, el("h3", { text: "Messages" }), el("div", { class: "thread" }, v.thread.slice(-10).map((m) => el("div", { class: `msg${m.mine ? " out" : ""}` }, el("span", { class: "by", text: `${m.mine ? "you" : m.who} · ${m.time}` }), expandable(m.text, ""))))));
 }
@@ -76,7 +84,7 @@ async function findSheet(open = null) {
   if (!kit.spots.length) return sheet("Find", el("p", { class: "empty", text: "Nothing set up for this flat yet. Just ask below." }));
   const go = async (s) => { const r2 = await api(`api/units/${encodeURIComponent(v.unit)}/find`, { method: "POST", json: { spot: s.id, reservation: v.reservation } }); location.href = `${r2.guide}&back=${encodeURIComponent(location.pathname.split("/").pop() + location.search)}`; };
   const secret = (text) => { const m = String(text).match(/password\s+(\S+?)\.?$/i); return m ? [text.slice(0, m.index + 9), el("span", { class: "secret", text: m[1] })] : [text]; };
-  sheet("Find", el("p", { class: "sub", text: "Tap one. Your phone guides you there." }), ...kit.spots.map((s) => el("article", { class: "card fspot" },
+  sheet("Find", kit.fixes?.length ? [el("p", { class: "label first", text: "fix it with me" }), el("div", { class: "spotchips" }, fixButtons(kit.fixes, "pill dark"))] : null, el("p", { class: "label", text: "find" }), el("p", { class: "sub", text: "Tap one. Your phone guides you there." }), ...kit.spots.map((s) => el("article", { class: "card fspot" },
     el("div", { class: "row" }, el("b", { text: s.name }), el("span", { class: "grow" }), s.where ? el("span", { class: "chip", text: s.where.split(",")[0].slice(0, 28) }) : null),
     s.note && (open === s.id || kit.spots.length <= 4) ? el("div", { class: "note" }, ...secret(s.note)) : s.note ? el("button", { class: "more", type: "button", text: "show how ↓", onclick: (e) => e.currentTarget.replaceWith(el("div", { class: "note" }, ...secret(s.note))) }) : null,
     s.guide ? el("button", { class: "b ok", type: "button", text: "Guide me there", onclick: () => go(s) }) : null)));
@@ -86,7 +94,7 @@ async function load() { v = await api(`api/me/guest?r=${encodeURIComponent(r)}`)
 
 async function send(call, aloud) {
   busy = true; $("say").placeholder = "one sec…";
-  try { const res = await call(); replySpots = res.spots || []; reply = res.heard === false ? "Didn't catch that. Try again?" : (res.replies || []).at(-1) || "Got it. We're on it."; }
+  try { const res = await call(); replySpots = res.spots || []; replyFix = res.fix || null; reply = res.heard === false ? "Didn't catch that. Try again?" : (res.replies || []).at(-1) || "Got it. We're on it."; }
   catch (e) { reply = e.message; }
   busy = false; $("say").placeholder = "Tell us what's up"; await load(); scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
   speak(reply);

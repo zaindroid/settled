@@ -21,6 +21,10 @@ function show(g) {
   const t = g.next;
   $("why").textContent = t ? `${t.who === "guest" ? "For the guest" : t.who === "cleaner" ? "For the cleaner" : "For the person on site"} · ${t.pinName}, ${t.room}${position?.reason ? ` · you: ${position.reason}` : ""}` : "";
   $("photoLabel").hidden = !t?.photo;
+  const stepping = ["fix", "find"].includes(g.category), finished = stepping && !t && g.tasks.length > 0;
+  $("next").hidden = !stepping || !t || !!t.photo;
+  $("next").textContent = g.category === "find" ? "I'm there ✓" : "Done ✓";
+  $("worked").hidden = $("notworked").hidden = !(g.category === "fix" && finished) || resulted;
   if (t?.photo) $("photoLabel").firstChild.textContent = t.photo.ask;
   if (!map) {
     map = mountMap($("map"), g.outline, { onTap: (p) => move({ ...p, heading_deg: heading, source: "tap" }), height: innerWidth >= 980 ? 560 : 340 });
@@ -64,7 +68,7 @@ function announce(force = false) {
 async function speak() {
   const text = $("now").textContent, turn = ++speakTurn;
   if (!text) return;
-  const done = () => { if (turn === speakTurn) orbState(voiceOn ? "listening" : "idle"); };
+  const done = () => { if (turn === speakTurn) { orbState(voiceOn ? "listening" : "idle"); handsFree(); } };
   orbState("speaking");
   try { speechSynthesis?.cancel(); player.pause(); } catch { /* nothing was playing */ }
   if (serverVoice) {
@@ -92,10 +96,44 @@ $("sayForm").addEventListener("submit", async (e) => {
 });
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 $("talk").hidden = !Recognition;
+// ---- stepping through a fix: by tap or by voice ----
+let resulted = false, listening = false;
+const DONE = /\b(done|next|ok|okay|yes|yeah|got it|i'?m there|fertig|weiter|erledigt|ja|fatto|avanti|sì|si|listo|hecho)\b/i;
+const WORKS = /\b(it )?(works|working|fixed|funktioniert|geht wieder|funziona)\b/i, NOT = /\b(still|not|doesn'?t|does not|no\b|nein|geht nicht|non)\b/i;
+async function stepDone() {
+  const t = guide?.next; if (!t) return;
+  try { show(await api(`${path}/guide/${encodeURIComponent(t.id)}/done`, { method: "POST", json: {} })); } catch (e) { $("where").textContent = e.message; }
+  if (!guide.next && guide.category === "fix") { $("now").textContent = "Did it work?"; announce(true); }
+  else if (!guide.next && guide.category === "find") { $("now").textContent = "You found it."; announce(true); }
+}
+async function result(worked) {
+  resulted = true; $("worked").hidden = $("notworked").hidden = true;
+  try { const r = await api(`${path}/fix/result`, { method: "POST", json: { worked } }); $("now").textContent = r.say; } catch (e) { $("now").textContent = e.message; }
+  announce(true);
+}
+$("next").addEventListener("click", () => { unlock(); voiceOn = true; stepDone(); });
+$("worked").addEventListener("click", () => { unlock(); voiceOn = true; result(true); });
+$("notworked").addEventListener("click", () => { unlock(); voiceOn = true; result(false); });
+/** What was heard while stepping: "done", "it works", "still not working". Anything else is a place ("I'm in the kitchen"). */
+function heardStep(text) {
+  if (guide?.category === "fix" && !guide.next && !resulted) { if (WORKS.test(text) && !NOT.test(text)) return result(true), true; if (NOT.test(text)) return result(false), true; }
+  if (guide?.next && !guide.next.photo && ["fix", "find"].includes(guide.category) && DONE.test(text)) return stepDone(), true;
+  return false;
+}
+// after a step is spoken, listen once for the answer, so nobody has to touch the phone
+function handsFree() {
+  if (!Recognition || !voiceOn || listening || !["fix", "find"].includes(guide?.category) || resulted || (guide.next && guide.next.photo)) return;
+  if (!guide.next && guide.category !== "fix") return;
+  const r = new Recognition(); r.lang = LOCALE[guide?.language] || "en-GB"; r.interimResults = false; listening = true; orbState("asking");
+  r.onresult = (ev) => { const text = ev.results[0][0].transcript; if (!heardStep(text)) { $("said").value = text; $("sayForm").requestSubmit(); } };
+  r.onend = () => { listening = false; if ($("orb").dataset.state === "asking") orbState("listening"); };
+  r.onerror = () => { listening = false; };
+  try { r.start(); } catch { listening = false; }
+}
 $("talk").addEventListener("click", () => {
   unlock(); voiceOn = true; orbState("asking");
   const r = new Recognition(); r.lang = LOCALE[guide?.language] || "en-GB"; r.interimResults = false; $("talk").dataset.on = "1";
-  r.onresult = (ev) => { $("said").value = ev.results[0][0].transcript; $("sayForm").requestSubmit(); };
+  r.onresult = (ev) => { const text = ev.results[0][0].transcript; if (!heardStep(text)) { $("said").value = text; $("sayForm").requestSubmit(); } };
   r.onend = () => { $("talk").dataset.on = ""; if ($("orb").dataset.state === "asking") orbState("listening"); }; r.onerror = () => { $("talk").dataset.on = ""; $("where").textContent = "I did not hear that. Type it instead."; };
   r.start();
 });

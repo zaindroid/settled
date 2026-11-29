@@ -14,6 +14,7 @@ function landing() {
     el("div", { class: "paths" },
       path("#/stay", "", "renting", ["I'm ", el("i", { class: "serif", text: "staying" })], "Help in your flat, in your language."),
       path("#/own", "dark", "owning", ["I ", el("i", { class: "serif", text: "own" }), " a home"], "Your flats, and only what needs you.")),
+    el("div", { class: "cta" }, el("a", { class: "pill dark big", href: "list.html", text: "+ List a property" }), el("span", { text: "Scan it or upload the floor plan. Renters get a voice guide." })),
     el("div", { class: "foot" }, el("a", { href: "desk.html", text: "Team desk" }), el("a", { href: "#/site", text: "On site" }))));
 }
 
@@ -27,7 +28,7 @@ function picker(kind) {
   const fill = () => { const q = search.value.trim().toLowerCase(), hits = conf.items.filter((i) => !q || `${i.name} ${i.line}`.toLowerCase().includes(q));
     list.replaceChildren(...(hits.length ? hits.map((i) => el("a", { class: "who", href: i.href }, el("span", { class: "av", text: initials(i.name) }), el("div", null, el("b", { text: i.name }), el("span", { text: i.line })), i.chip ? el("span", { class: `chip ${i.chip[1]}`, text: i.chip[0] }) : null)) : [el("p", { class: "empty", text: "Nobody by that name." })])); };
   search.addEventListener("input", fill);
-  $("view").replaceChildren(el("section", { class: "pick" }, el("a", { class: "back", href: "#/", text: "← back" }), el("h1", null, ...conf.title), conf.items.length > 6 ? search : null, list));
+  $("view").replaceChildren(el("section", { class: "pick" }, el("a", { class: "back", href: "#/", text: "← back" }), el("h1", null, ...conf.title), kind === "own" ? el("a", { class: "who new", href: "list.html" }, el("span", { class: "av", text: "+" }), el("div", null, el("b", { text: "List a new property" }), el("span", { text: "Scan or floor plan, then the voice guide" }))) : null, conf.items.length > 6 ? search : null, list));
   fill();
 }
 

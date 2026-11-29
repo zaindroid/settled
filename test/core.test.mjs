@@ -324,3 +324,26 @@ test("a home added in the app: its own city, owner and demo stay, and it can be 
   assert.equal(store.remove(made.unit.resourceId).resourceId, made.unit.resourceId);
   assert.equal(loadWorld("data/arbio", store.all()).units.some((x) => x.resourceId === made.unit.resourceId), false, "removing it takes it out of the world");
 });
+
+test("fix it with me: the right fix for the words, its steps for this flat, one step at a time to the end", async () => {
+  const { fixSaid, fixesFor, fixSteps, fixReport } = await import("../core/fixes.mjs");
+  const { seedKit } = await import("../core/home.mjs");
+  const { guideFor, direction, placeAt } = await import("../core/guide.mjs");
+  assert.equal(fixSaid("The shower is ice cold"), "hot_water");
+  assert.equal(fixSaid("Das WLAN geht nicht"), "router");
+  assert.equal(fixSaid("water is leaking from the sink"), "leak");
+  assert.equal(fixSaid("Can I bring my dog?"), null);
+  const w = world(), loft = "unt-a80ad179fd0b", kit = seedKit(w, loft), fixes = fixesFor(kit);
+  assert.deepEqual(fixes.map((f) => f.id), ["hot_water", "heating", "router", "power"]);      // no water stop set up: no leak guide
+  const router = fixes.find((f) => f.id === "router"), steps = fixSteps(w, loft, "router", router.spot);
+  assert.match(steps.at(-1), /Join Lindenhof-31\. The password is Dachboden-3376\./);
+  const c = { id: "F09", category: "fix", fixId: "router", spotId: router.spot.id, fixSteps: steps, unit: loft, unitName: "Lindenhof Loft 31", reservation: null, reservations: [], title: "Fix: Restart the router", steps: [], timeline: [], facts: [], evidence: [], flags: {}, vars: {} };
+  const marks = (await import("../core/home.mjs")).spotMarks(w, loft, kit), state = {};
+  let g = guideFor(w, c, state, marks);
+  assert.equal(g.tasks.length, steps.length);
+  assert.match(direction(g, placeAt(g, { room: "hallway" })), /^You are in the hallway\. Go to the gallery\./);   // the router is in the gallery
+  for (const t of g.tasks) { assert.equal(guideFor(w, c, state, marks).next.id, t.id); state[t.id] = { done: true }; }
+  g = guideFor(w, c, state, marks);
+  assert.equal(g.next, null);
+  assert.match(fixReport("router", steps), /^The internet does not work\. I tried the guide: Unplug.*It still does not work\.$/);
+});

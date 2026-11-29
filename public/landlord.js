@@ -79,7 +79,7 @@ function paint() {
   const open = v.flats.reduce((n, f) => n + f.open.length, 0);
   $("view").replaceChildren(el("div", { class: "app wide" },
     el("h1", { class: "hi" }, "hi, ", el("i", { class: "serif", text: callName(v.owner) })),
-    el("p", { class: "sub", text: `${v.flats.length} flat${v.flats.length > 1 ? "s" : ""} with Arbio` }),
+    el("div", { class: "row hirow" }, el("p", { class: "sub", text: `${v.flats.length} flat${v.flats.length > 1 ? "s" : ""} with Arbio` }), el("span", { class: "grow" }), el("a", { class: "pill lime", href: `list.html?owner=${encodeURIComponent(name)}`, text: "+ List a property" })),
     el("div", { class: "stats" },
       el("div", { class: `stat${v.asks.length ? " lime" : ""}` }, el("b", { text: String(v.asks.length) }), el("span", { text: "need you" })),
       el("div", { class: "stat" }, el("b", { text: String(open) }), el("span", { text: "in progress" })),
@@ -95,7 +95,7 @@ function paint() {
       el("div", { class: "row" }, el("h4", { text: shortFlat(f.name) }), el("span", { class: "grow" }), el("span", { class: `chip ${STATE[f.state][1]}`, text: STATE[f.state][0] })),
       el("div", { class: "who-now" }, el("span", { class: "av", text: f.guest ? initials(f.guest) : "–" }), el("span", { class: "clamp1", text: f.guest ? `${f.guest.split(",")[0]} · ${f.guest.split("until ")[1] ? "until " + f.guest.split("until ")[1].slice(5).split("-").reverse().join(".") : ""}` : f.next ? `empty · next ${f.next.split(", ")[1].slice(5).split("-").reverse().join(".")}` : "empty" })),
       el("a", { class: "setuplink", href: `setup.html?unit=${encodeURIComponent(f.id)}&owner=${encodeURIComponent(name)}`, text: "3D, spots & contacts →", onclick: (e) => e.stopPropagation() }),
-      f.open.length ? el("ul", { class: "opens" }, f.open.slice(0, 3).map((c) => el("li", { class: "clamp1", text: c.title.replace(` of ${f.name}`, "").replace(` in ${f.name}`, "") })), f.open.length > 3 ? el("li", { text: `+${f.open.length - 3} more` }) : null) : el("p", { class: "calm", text: "nothing open" }))), el("button", { class: "flat add", type: "button", onclick: addHomeSheet }, el("span", { class: "plus", text: "+" }), el("b", { text: "Add a home" }), el("span", { class: "s muted", text: "Set it up once, then show the renter app live." }))),
+      f.open.length ? el("ul", { class: "opens" }, f.open.slice(0, 3).map((c) => el("li", { class: "clamp1", text: c.title.replace(` of ${f.name}`, "").replace(` in ${f.name}`, "") })), f.open.length > 3 ? el("li", { text: `+${f.open.length - 3} more` }) : null) : el("p", { class: "calm", text: "nothing open" }))), el("a", { class: "flat add", href: `list.html?owner=${encodeURIComponent(name)}` }, el("span", { class: "plus", text: "+" }), el("b", { text: "Add a home" }), el("span", { class: "s muted", text: "Set it up once, then show the renter app live." }))),
     v.log.length ? [el("p", { class: "label", text: "lately" }), el("div", { class: "feed" }, v.log.slice(0, 6).map((l) => el("div", null, el("time", { text: l.time }), el("span", { class: "clamp1", text: `${l.flat.replace(/^\S+\s/, "")} · ${short(l.text, 80)}` }))))] : null));
 }
 

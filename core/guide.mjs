@@ -44,16 +44,21 @@ export function guideFor(w, c, state = {}, marks = [], figure = null) {
     case "health": for (const p of pins.filter((x) => /mould/i.test(x.name))) task(p.id, "field", p, `${p.roomName}: look at the ceiling and behind the furniture. One photo of every dark patch, with something for scale.`, { ask: "A photo of the patch", shows: "a wall or ceiling, with or without dark mould patches" }); break;
     case "pest": task("mattress", "field", find(pins, /mattress/i), "Lift the sheet at the head end and look along the seam of the mattress. One close photo of the seam. Do not move the mattress out of the room.", { ask: "A close photo of the mattress seam", shows: "the seam of a mattress" }); break;
     case "wrong_info": { const m = pins.find((p) => p.status && p.status !== "operational"); task("machine", "field", m, `${m?.name || "The machine"} is in: ${m?.where?.toLowerCase() || "the flat"}. Check whether the 'defekt' note is still on it and whether it starts.`, { ask: "A photo of the machine with its display", shows: "a washing machine or appliance" }); break; }
+    case "fix": { // one spoken step at a time, all at the same spot; the guide walks them there first
+      const spot = pins.find((p) => p.id === c.spotId) || pins.find((p) => p.kind === "door");
+      (c.fixSteps || []).forEach((s, i) => task(`step-${i + 1}`, "guest", spot, s));
+      break;
+    }
     case "find": { const spot = pins.find((p) => p.id === c.spotId); if (spot) task("find", "guest", spot, `${spot.name}${spot.how ? `: ${spot.how}` : "."}`); break; }
     default: break;
   }
-  return { case: c.id, unit: u.name, schematic: !!place.figure.schematic, outline: outlineOf(place.figure), pins, wayIn: place.wayIn, tasks, next: tasks.find((t) => !t.done) || null, figure: place.figure };
+  return { case: c.id, category: c.category, unit: u.name, schematic: !!place.figure.schematic, outline: outlineOf(place.figure), pins, wayIn: place.wayIn, tasks, next: tasks.find((t) => !t.done) || null, figure: place.figure };
 }
 
 /** Where someone is, said in words relative to the next task: same room, or which room to go to. */
 export function direction(guide, position) {
   const t = guide.next;
-  if (!t) return "Everything here is done. Thank you.";
+  if (!t) return guide.category === "fix" ? "Did it work? Say: it works, or: still not working." : guide.category === "find" ? "You found it." : "Everything here is done. Thank you.";
   if (!position) return /^go to/i.test(t.say) ? t.say : `Go to the ${t.room.toLowerCase()}. ${t.say}`;
   const d = Math.hypot(position.x - t.x, position.y - t.y);
   if (position.roomName && position.roomName !== t.room) return `You are in the ${position.roomName.toLowerCase()}. Go to the ${t.room.toLowerCase()}.`;

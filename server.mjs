@@ -30,6 +30,7 @@ import { see, createLandmarks, createSteadier } from "./core/see.mjs";
 import { createPlans, roomsOf, schematic } from "./core/place.mjs";
 import { createHomes, spotMarks, spotsSaid, ticketText, ROLES, SUGGESTED } from "./core/home.mjs";
 import { createUnits } from "./core/units.mjs";
+import { FIXES, fixesFor, fixSaid, fixSteps, fixReport } from "./core/fixes.mjs";
 import { outlineOf } from "./core/position.mjs";
 import { scanFigure, SCAN_MAX } from "./core/scan.mjs";
 import { nodeVectoriser } from "./core/vector.mjs";
@@ -94,7 +95,8 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
     await happen(w, cases, { at: new Date(w.now + 60000).toISOString(), kind: "guest_message", by: `guest (${guestName(r)})`, text: String(text).slice(0, 1000), via, situation: null, refs: { reservationResourceId: r.resourceId } }, decide, { autopilot: false, write });
     await after(w, cases, before);
     const mine = cases.filter((c) => c.reservations.includes(r.resourceId)), replies = w.log.slice(before).filter((x) => x.kind === "message" && x.to === guestName(r)).map((x) => x.sent || x.text);
-    return { guest: guestName(r), via, text, replies, spots: spotsSaid(homes.get(w, r.unitResourceId), text).map(({ id, name, note }) => ({ id, name, note })), cases: mine.filter((c) => c.timeline.some((t) => t.at === w.now)).map((c) => ({ id: c.id, title: c.title, urgency: c.urgency, status: c.status })), board: board(w, cases) };
+    const fixId = fixSaid(text), fix = fixId && fixesFor(homes.get(w, r.unitResourceId)).find((f) => f.id === fixId);
+    return { guest: guestName(r), via, text, replies, fix: fix ? { id: fix.id, title: fix.title, icon: fix.icon } : null, spots: spotsSaid(homes.get(w, r.unitResourceId), text).map(({ id, name, note }) => ({ id, name, note })), cases: mine.filter((c) => c.timeline.some((t) => t.at === w.now)).map((c) => ({ id: c.id, title: c.title, urgency: c.urgency, status: c.status })), board: board(w, cases) };
   }
   // the instruction on the guide in the guest's own language, when the guest is the one being guided
   const said = new Map();
@@ -189,7 +191,7 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         if (whatsapp?.ready && out.replies.length) { try { sent = await whatsapp.send(from, out.replies.join("\n\n")); } catch (e) { sent = { sent: false, reason: e.message }; } }
         return send(res, 200, { ok: true, taken: true, guest: out.guest, via, text, replies: out.replies, sent });
       }
-      const hk = url.pathname.match(/^\/api\/units\/(unt-[a-f0-9]{6,20})\/(home|home\/spots|home\/contacts|home\/(?:spots|contacts)\/(sp-[a-f0-9]{8})|twin|find|tickets)$/);
+      const hk = url.pathname.match(/^\/api\/units\/(unt-[a-f0-9]{6,20})\/(home|home\/spots|home\/contacts|home\/(?:spots|contacts)\/(sp-[a-f0-9]{8})|twin|find|fix|tickets)$/);
       if (hk) {
         live ||= start(); const { w, cases } = await live, u = w.units.find((x) => x.resourceId === hk[1]);
         if (!u) return send(res, 404, { error: "Unknown flat." });
@@ -198,7 +200,7 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         const home = () => ({ unit: u.resourceId, flat: u.name, city: u.city, added: !!u.added, owner: u.owner || null, demo: demo ? { id: demo.resourceId, guest: guestName(demo) } : null, plan: plans.get(u.resourceId)?.source || "schematic", outline: outlineOf(figure() || schematic(u)), kit: kit(), marks: [...landmarks.list(u.resourceId).map(({ id, name, room, x, y, note }) => ({ id, name, room, x, y, note, tagged: true })), ...spotMarks(w, u.resourceId, kit(), figure())], roles: ROLES, suggested: SUGGESTED, tickets: w.tickets.filter((t) => t.unit === u.resourceId) });
         if (hk[2] === "home" && req.method === "GET" && url.searchParams.get("for") === "guest") { // a renter sees the spots, never the contacts
           const placed = new Set(spotMarks(w, u.resourceId, kit(), figure()).map((m) => m.id));
-          return send(res, 200, { flat: u.name, spots: [...kit().spots.map(({ id, name, where, note }) => ({ id, name, where, note, guide: placed.has(id) })), ...landmarks.list(u.resourceId).map(({ id, name, note }) => ({ id, name, where: "", note: note || "", guide: true }))] });
+          return send(res, 200, { flat: u.name, fixes: fixesFor(kit()).map(({ id, title, icon, spot }) => ({ id, title, icon, at: spot.name })), spots: [...kit().spots.map(({ id, name, where, note }) => ({ id, name, where, note, guide: placed.has(id) })), ...landmarks.list(u.resourceId).map(({ id, name, note }) => ({ id, name, where: "", note: note || "", guide: true }))] });
         }
         if (hk[2] === "home" && req.method === "GET") return send(res, 200, home());
         if (hk[2] === "home/spots" && req.method === "POST") { homes.addSpot(w, u.resourceId, await body(req)); return send(res, 201, home()); }
@@ -210,6 +212,13 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
           const allow = scripts.map((code) => `'sha256-${createHash("sha256").update(code).digest("base64")}'`).join(" "), { "x-frame-options": _, ...headers } = SECURITY;
           res.writeHead(200, { ...headers, "content-type": TYPES[".html"], "cache-control": "no-store", "content-security-policy": `default-src 'none'; script-src ${allow}; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'` });
           return res.end(html);
+        }
+        if (hk[2] === "fix" && req.method === "POST") { // "fix it with me": walk to the spot, then one spoken step at a time
+          const data = await body(req), f = FIXES[data.fix], have = f && fixesFor(kit()).find((x) => x.id === data.fix), r = data.reservation ? reservation(w, String(data.reservation)) : null;
+          if (!have) return send(res, 404, { error: "This flat has no spot set up for that." });
+          const id = `F${String(finds.size + 1).padStart(2, "0")}`;
+          finds.set(id, { id, category: "fix", topic: "fix", fixId: data.fix, spotId: have.spot.id, fixSteps: fixSteps(w, u.resourceId, data.fix, have.spot), unit: u.resourceId, unitName: u.name, reservation: r?.resourceId || null, reservations: r ? [r.resourceId] : [], guest: r ? guestName(r) : null, language: r ? (w.languages?.[r.resourceId] || r.guest?.preferredLanguage || "en") : "en", title: `Fix: ${f.title}`, quote: "", status: "open", steps: [], facts: [], evidence: [], timeline: [], flags: {}, vars: {} });
+          return send(res, 201, { case: id, guide: `guide.html?case=${id}` });
         }
         if (hk[2] === "find" && req.method === "POST") { // a guide to one spot of the flat, or a walk through it to tag spots with the camera
           const data = await body(req), spot = data.spot ? kit().spots.find((x) => x.id === data.spot) || landmarks.list(u.resourceId).find((x) => x.id === data.spot) : null, r = data.reservation ? reservation(w, String(data.reservation)) : null;
@@ -259,12 +268,12 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         return send(res, 200, board(w, cases));
       }
       // ---- the on-site guide: where to go in the flat, what to do there, and the photo that proves it ----
-      const g = url.pathname.match(/^\/api\/cases\/(C\d{2,3}|S\d{2}|F\d{2,4})\/(guide|speak|twin|see|tag|position|position\/events|guide\/([a-z0-9-]{1,40})\/photo)$/);
+      const g = url.pathname.match(/^\/api\/cases\/(C\d{2,3}|S\d{2}|F\d{2,4})\/(guide|speak|twin|see|tag|position|position\/events|fix\/result|guide\/([a-z0-9-]{1,40})\/(photo|done))$/);
       if (g) {
         live ||= start(); const { w, cases } = await live, c = caseOf(cases, g[1]);
         if (!c) return send(res, 404, { error: "Unknown case." });
         const state = (guideState[c.id] ||= {}), marks = () => [...landmarks.list(c.unit), ...spotMarks(w, c.unit, homes.get(w, c.unit), plans.get(c.unit)?.figure || null)], figureOf = () => plans.get(c.unit)?.figure || null, guide = guideFor(w, c, state, marks(), figureOf()), where = () => positions.get(c.id).last;
-        const view = () => { const { figure, ...rest } = guideFor(w, c, state, marks(), figureOf()); return { ...rest, plan: plans.get(c.unit)?.source || "schematic", unitId: c.unit, title: c.title, guest: c.guest, language: c.language, position: where(), say: direction(guideFor(w, c, state, marks(), figureOf()), where()) }; };
+        const view = () => { const { figure, ...rest } = guideFor(w, c, state, marks(), figureOf()); return { ...rest, plan: plans.get(c.unit)?.source || "schematic", unitId: c.unit, title: c.title, category: c.category, guest: c.guest, language: c.language, position: where(), say: direction(guideFor(w, c, state, marks(), figureOf()), where()) }; };
         const viewL = async () => { const v = view(); return { ...v, ...(await sayIn(w, c, guide, v.say)) }; };
         if (g[2] === "guide" && req.method === "GET") return send(res, 200, await viewL());
         if (g[2] === "twin" && req.method === "GET") { // the flat in 3D, as its own page for a frame; pins and the live position are sent to it by the host page
@@ -311,7 +320,25 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
           positions.set(c.id, { ...p, reason: data.said ? `heard: "${String(data.said).slice(0, 80)}"` : spot.source });
           return send(res, 200, { ...(await viewL()), heard });
         }
-        if (g[3] && req.method === "POST") {
+        if (g[4] === "done" && req.method === "POST") { // "done": the step is behind them, the next one is said
+          const task = guide.tasks.find((t) => t.id === g[3]);
+          if (!task) return send(res, 404, { error: "There is no such step." });
+          state[task.id] = { done: true, at: new Date().toISOString() };
+          if (!where() || where().room !== task.room) positions.set(c.id, { ...placeAt(guide, { pin: task.pin, source: "room" }), reason: "at the spot" });
+          c.timeline.push({ at: w.now, kind: "step", by: c.guest || "guest", text: `Done: ${task.say}` });
+          return send(res, 200, await viewL());
+        }
+        if (g[2] === "fix/result" && req.method === "POST") { // the end of a fix: it works, or the team takes over with what was tried
+          const data = await body(req);
+          if (c.category !== "fix") return send(res, 400, { error: "This is not a fix." });
+          if (data.worked === true) { c.status = "done"; return send(res, 200, { worked: true, say: "Great, it works again. Enjoy your stay." }); }
+          const r = c.reservation && reservation(w, c.reservation);
+          if (!r) return send(res, 400, { error: "No stay is linked to this fix." });
+          const out = await guestSays(r, fixReport(c.fixId, c.fixSteps), "fix guide"), ids = new Set((out.cases || []).map((x) => x.id));
+          const notified = w.tickets.filter((t) => ids.has(t.caseId)).map(({ to, role, via }) => ({ to, role: ROLES[role], via }));
+          return send(res, 200, { worked: false, replies: out.replies, cases: out.cases, notified, say: notified[0] ? `I have asked ${notified[0].to} to come. You will hear from us shortly.` : (out.replies[0] || "The team has it now. You will hear from us shortly.") });
+        }
+        if (g[3] && g[4] === "photo" && req.method === "POST") {
           const task = guide.tasks.find((t) => t.id === g[3]);
           if (!task?.photo) return send(res, 404, { error: "No photo is asked for there." });
           const buf = await raw(req, 12 * 1024 * 1024), mime = sniff(buf);
