@@ -132,7 +132,7 @@ $("pexit").addEventListener("click", async () => { pause(); $("player").hidden =
 
 // the case log, in one line: how many cases, how many closed on proof, how long that took
 async function stats() {
-  try { const s = await api("api/stats"); $("stats").textContent = s.cases ? `${s.cases} cases · ${s.proven} proven${s.medianMinutesToProof != null ? ` · ${s.medianMinutesToProof} min to proof` : ""}` : ""; $("stats").title = `From the case log (${s.store})`; }
+  try { const s = await api("api/stats"); $("stats").textContent = s.cases ? `${s.cases} cases · ${s.proven} proven${s.medianMinutesToProof >= 1 ? ` · ${s.medianMinutesToProof} min to proof` : ""}` : ""; $("stats").title = `From the case log (${s.store})`; }
   catch { $("stats").textContent = ""; }
 }
 stats(); setInterval(stats, 30000);
