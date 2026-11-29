@@ -44,7 +44,7 @@ export function makeWorld(raw) {
   }
   // an owner who only exists because they added a home in the app still has to appear at the door
   for (const u of w.units) if (u.added && u.owner && !w.people.some((p) => p.type === "Owner" && p.name === u.owner))
-    w.people.push({ type: "Owner", name: u.owner, description: `Owner of ${u.name}.`, attributes: { languages: ["en"] }, contacts: [], status: "active", added: true });
+    w.people.push({ type: "Owner", name: u.owner, description: `Owner of ${u.name}.`, attributes: { languages: ["en"] }, contacts: u.ownerPhone ? [{ type: "phone", value: u.ownerPhone }] : [], status: "active", added: true });
   return w;
 }
 

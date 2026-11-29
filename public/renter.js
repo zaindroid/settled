@@ -3,7 +3,7 @@
 import { $, el, api } from "./dom.js";
 import { record, stopPlaying } from "./audio.js";
 
-const r = new URLSearchParams(location.search).get("r") || "";
+let r = new URLSearchParams(location.search).get("r") || "";   // empty: the signed-in guest's current stay
 const day = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).toLowerCase();
 const initials = (n) => n.split(/\s+/).slice(0, 2).map((w) => w[0]).join("");
 let v = null, reply = null, replySpots = [], replyFix = null, kit = null, busy = false, rec = null;
@@ -57,6 +57,7 @@ function paint() {
   ].filter(Boolean);
   $("view").replaceChildren(el("div", { class: "renter" }, el("div", { class: "app" },
     el("h1", { class: "hi" }, "hey ", el("i", { class: "serif", text: v.first.toLowerCase() })),
+    v.stays?.length > 1 ? el("div", { class: "spotchips" }, v.stays.map((x) => el("a", { class: `pill${x.id === v.reservation ? " dark" : ""}`, href: `guest.html?r=${encodeURIComponent(x.id)}`, text: `${x.flat}${x.now ? " · now" : ""}` }))) : null,
     el("p", { class: "sub", text: `${v.flat} · ${v.state === "before" ? `from ${day(v.from)}, ${v.checkIn}` : v.state === "after" ? "checked out" : `until ${day(v.to)}`}` }),
     p ? status(p) : settled.length ? el("article", { class: "card lime" }, el("div", { class: "done-ok" }, el("span", { class: "ic", text: "✓" }), el("div", null, el("b", { text: "all good" }), el("div", { class: "s clamp1", text: `${settled[0].title} · settled` }))))
       : el("article", { class: "card" }, el("div", { class: "t", text: v.state === "before" ? "see you soon" : "all quiet" }), el("div", { class: "s", text: "Anything off? Just say it." })),
@@ -98,7 +99,7 @@ function unlockSheet() {
   const form = el("form", { class: "row", hidden: true, onsubmit: async (e) => { e.preventDefault(); try { pass = (await api("api/verify/check", { method: "POST", json: { id, code: code.value } })).pass; try { sessionStorage.setItem(`pass:${r}`, pass); } catch { /* fine */ } document.querySelectorAll(".veil,.sheet").forEach((n) => n.remove()); await load(); toast("Unlocked"); } catch (err) { note.textContent = err.message; } } }, code, el("button", { class: "btn", type: "submit", text: "Unlock" }));
   sheet("Check it is you", note, sendCode, form);
 }
-async function load() { v = await (async () => { const res = await fetch(`api/me/guest?r=${encodeURIComponent(r)}`, { headers: pass ? { "x-settled-pass": pass } : {} }); const d = await res.json(); if (!res.ok) throw new Error(d.error || "That did not work."); return d; })(); kit ||= await api(`api/units/${encodeURIComponent(v.unit)}/home?for=guest`).catch(() => ({ spots: [] })); $("me").textContent = initials(v.guest); paint(); }
+async function load() { v = await (async () => { const res = await fetch(`api/me/guest?r=${encodeURIComponent(r)}`, { headers: pass ? { "x-settled-pass": pass } : {} }); const d = await res.json(); if (!res.ok) throw new Error(d.error || "That did not work."); return d; })(); kit ||= await api(`api/units/${encodeURIComponent(v.unit)}/home?for=guest`).catch(() => ({ spots: [] })); $("me").textContent = initials(v.guest); r ||= v.reservation; paint(); }
 
 async function send(call, aloud) {
   busy = true; $("say").placeholder = "one sec…";
@@ -117,5 +118,6 @@ $("mic").addEventListener("click", async () => {
 });
 $("bar").addEventListener("submit", (e) => { e.preventDefault(); const t = $("say").value.trim(); if (!t || busy) return; $("say").value = ""; say(t); });
 
+$("signout").addEventListener("click", async () => { await api("api/signout", { method: "POST" }).catch(() => {}); location.href = "./"; });
 try { await load(); setInterval(() => { if (!busy && !rec && document.visibilityState === "visible" && !document.querySelector(".sheet") && document.activeElement !== $("say")) load().catch(() => {}); }, 8000); }
 catch (e) { $("view").replaceChildren(el("p", { class: "empty", text: e.message })); }

@@ -2,7 +2,8 @@
 // Details open in a sheet; nothing on the main screen is longer than two lines.
 import { $, el, api } from "./dom.js";
 
-const name = new URLSearchParams(location.search).get("name") || "";
+const asked = new URLSearchParams(location.search).get("name") || "";
+let name = "";   // the signed-in owner, from the session; never from the address
 const initials = (n) => n.split(/\s+/).filter((w) => /^[A-ZÄÖÜ]/.test(w)).slice(0, 2).map((w) => w[0]).join("") || n[0];
 const callName = (n) => (/gmbh|ag\b|ltd|kg\b/i.test(n) ? n.replace(/\s*(GmbH|AG|Ltd|KG).*$/i, "") : n.split(" ")[0]);
 const STATE = { "all fine": ["all good", "ok"], "something is open": ["on it", "wait"], "not fit to let": ["can't let", "warn"] };
@@ -18,7 +19,7 @@ const short = (t, n = 90) => { const s = String(t || "").replace(/\s+/g, " ").tr
 
 async function answer(a, yes) {
   busy = true;
-  try { v = await api("api/me/owner/answer", { method: "POST", json: { owner: name, case: a.case, step: a.step, yes } }); toast(yes ? "Approved. The team takes it from here." : "Noted. The team will call you."); }
+  try { v = await api("api/me/owner/answer", { method: "POST", json: { case: a.case, step: a.step, yes } }); toast(yes ? "Approved. The team takes it from here." : "Noted. The team will call you."); }
   catch (e) { toast(e.message); }
   busy = false; paint();
 }
@@ -99,6 +100,23 @@ function paint() {
     v.log.length ? [el("p", { class: "label", text: "lately" }), el("div", { class: "feed" }, v.log.slice(0, 6).map((l) => el("div", null, el("time", { text: l.time }), el("span", { class: "clamp1", text: `${l.flat.replace(/^\S+\s/, "")} · ${short(l.text, 80)}` }))))] : null));
 }
 
-async function load() { v = await api(`api/me/owner?name=${encodeURIComponent(name)}`); $("me").textContent = initials(v.owner); paint(); }
-try { await load(); setInterval(() => { if (!busy && document.visibilityState === "visible" && !document.querySelector(".sheet")) load().catch(() => {}); }, 8000); }
+async function load() { v = await api("api/me/owner"); name = v.owner; $("me").textContent = initials(v.owner); paint(); }
+
+// Signing in: the owner gets a code on their phone, types it, and only then sees their homes.
+function lockScreen(who) {
+  const note = el("p", { class: "sub", text: "We text a code to the phone on your account." }), code = el("input", { class: "in big", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6", placeholder: "Code" });
+  let id = null;
+  const form = el("form", { class: "card form", hidden: true, onsubmit: async (e) => { e.preventDefault(); try { await api("api/verify/check", { method: "POST", json: { id, code: code.value } }); await start(); } catch (err) { note.textContent = err.message; code.select(); } } }, code, el("button", { class: "b ok big", type: "submit", text: "Open my homes" }));
+  const ask = el("button", { class: "b ok big", type: "button", text: "Text me a code", onclick: async () => { try { const x = await api("api/verify/start", { method: "POST", json: { owner: who } }); id = x.id; note.textContent = x.sentBy === "text message" ? `Sent to the number ending ${x.to}.` : `Code written to ${x.sentBy}.`; form.hidden = false; ask.textContent = "Send again"; code.focus(); } catch (err) { note.textContent = err.message; } } });
+  $("me").textContent = "";
+  $("view").replaceChildren(el("div", { class: "app lock" }, el("h1", { class: "hi" }, "sign ", el("i", { class: "serif", text: "in" })), el("p", { class: "sub", text: who }), el("div", { class: "card form" }, note, ask), form));
+}
+async function start() {
+  const me = await api("api/session").catch(() => ({}));
+  if (me.role === "owner" && (!asked || asked === me.id)) return load();
+  if (!asked) { location.href = "./#/own"; return; }
+  lockScreen(asked);
+}
+$("signout").addEventListener("click", async () => { await api("api/signout", { method: "POST" }).catch(() => {}); location.href = "./"; });
+try { await start(); setInterval(() => { if (v && !busy && document.visibilityState === "visible" && !document.querySelector(".sheet")) load().catch(() => {}); }, 8000); }
 catch (e) { $("view").replaceChildren(el("p", { class: "empty", text: e.message })); }

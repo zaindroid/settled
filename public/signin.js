@@ -20,13 +20,13 @@ function landing() {
 
 function picker(kind) {
   const conf = {
-    stay: { title: ["which ", el("i", { class: "serif", text: "stay" }), "?"], items: people.guests.map((g) => ({ name: g.name, line: g.flat, chip: g.when === "staying now" ? ["here now", "lime"] : [g.when.replace("arrives ", "from "), ""], href: `guest.html?r=${encodeURIComponent(g.id)}` })) },
+    stay: { title: ["which ", el("i", { class: "serif", text: "stay" }), "?"], items: people.guests.map((g) => ({ name: g.name, line: g.flat, chip: g.when === "staying now" ? ["here now", "lime"] : [g.when.replace("arrives ", "from "), ""], href: `guest.html?r=${encodeURIComponent(g.id)}`, signin: { role: "guest", id: g.id } })) },
     own: { title: ["which ", el("i", { class: "serif", text: "owner" }), "?"], items: people.owners.map((o) => ({ name: o.name, line: `${o.flats.length} flat${o.flats.length > 1 ? "s" : ""}`, chip: null, href: `owner.html?name=${encodeURIComponent(o.name)}` })) },
     site: { title: ["who's ", el("i", { class: "serif", text: "on site" }), "?"], items: people.field.filter((f) => f.role !== "Technician").map((f) => ({ name: f.name, line: f.role === "Cleaner" ? f.about : f.role, chip: null, href: `field.html?name=${encodeURIComponent(f.name)}` })) },
   }[kind];
   const list = el("div", { class: "list" }), search = el("input", { class: "search", type: "search", placeholder: "Search a name or flat", autocomplete: "off", "aria-label": "Search" });
   const fill = () => { const q = search.value.trim().toLowerCase(), hits = conf.items.filter((i) => !q || `${i.name} ${i.line}`.toLowerCase().includes(q));
-    list.replaceChildren(...(hits.length ? hits.map((i) => el("a", { class: "who", href: i.href }, el("span", { class: "av", text: initials(i.name) }), el("div", null, el("b", { text: i.name }), el("span", { text: i.line })), i.chip ? el("span", { class: `chip ${i.chip[1]}`, text: i.chip[0] }) : null)) : [el("p", { class: "empty", text: "Nobody by that name." })])); };
+    list.replaceChildren(...(hits.length ? hits.map((i) => el("a", { class: "who", href: i.href, onclick: i.signin ? async (e) => { e.preventDefault(); try { const x = await api("api/signin", { method: "POST", json: i.signin }); location.href = x.go; } catch { location.href = i.href; } } : null }, el("span", { class: "av", text: initials(i.name) }), el("div", null, el("b", { text: i.name }), el("span", { text: i.line })), i.chip ? el("span", { class: `chip ${i.chip[1]}`, text: i.chip[0] }) : null)) : [el("p", { class: "empty", text: "Nobody by that name." })])); };
   search.addEventListener("input", fill);
   $("view").replaceChildren(el("section", { class: "pick" }, el("a", { class: "back", href: "#/", text: "← back" }), el("h1", null, ...conf.title), kind === "own" ? el("a", { class: "who new", href: "list.html" }, el("span", { class: "av", text: "+" }), el("div", null, el("b", { text: "List a new property" }), el("span", { text: "Scan or floor plan, then the voice guide" }))) : null, conf.items.length > 6 ? search : null, list));
   fill();

@@ -24,9 +24,10 @@ export function createSms({ apiKey, apiSecret, from = "Settled", fetchImpl = fet
 
 export function createVerify({ apiKey, apiSecret, brand = "Settled", fetchImpl = fetch, log = console.log, now = () => Date.now() } = {}) {
   const ready = !!(apiKey && apiSecret), local = new Map(); // id -> {code, until, tries}
-  async function start(phone) {
+  /** `local`: a number that must not get a text (from demo data): the code stays on this server. */
+  async function start(phone, { local: keep = false } = {}) {
     if (digits(phone).length < 8) throw Object.assign(new Error("There is no phone number to send a code to."), { status: 400 });
-    if (!ready) { const id = `local-${randomBytes(8).toString("hex")}`, code = String(randomInt(0, 10000)).padStart(4, "0"); local.set(id, { code, until: now() + 5 * 60000, tries: 0 }); log(`Code for the phone ending in ${digits(phone).slice(-3)}: ${code}`); return { id, local: true }; }
+    if (!ready || keep) { const id = `local-${randomBytes(8).toString("hex")}`, code = String(randomInt(0, 10000)).padStart(4, "0"); local.set(id, { code, until: now() + 5 * 60000, tries: 0 }); log(`Code for the phone ending in ${digits(phone).slice(-3)}: ${code}`); return { id, local: true }; }
     const res = await fetchImpl("https://api.nexmo.com/verify/json", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form({ api_key: apiKey, api_secret: apiSecret, number: digits(phone), brand, code_length: 4 }), signal: AbortSignal.timeout(20000) });
     const j = await res.json().catch(() => ({}));
     if (j.status !== "0") throw Object.assign(new Error(`The code could not be sent: ${String(j.error_text || res.status).slice(0, 120)}`), { status: 502 });
@@ -49,6 +50,7 @@ export function createPasses({ ttlMs = 12 * 3600e3, now = () => Date.now() } = {
   const same = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
   return {
     expect(id, subject) { pending.set(id, subject); },
+    subjectOf: (id) => pending.get(id) || null,
     issue(id) { const subject = pending.get(id); if (!subject) return null; pending.delete(id); const token = randomBytes(24).toString("hex"); passes.set(token, { subject, until: now() + ttlMs }); return token; },
     allowed(token, subject) { const t = String(token || ""); for (const [k, p] of passes) { if (now() > p.until) { passes.delete(k); continue; } if (same(k, t) && p.subject === subject) return true; } return false; },
   };

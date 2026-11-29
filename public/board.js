@@ -4,6 +4,7 @@
 //   Replay  only after "Replay Saturday": Arbio's day runs event by event and both views follow it
 // All addresses are relative, so the app also works under a path prefix.
 import { $, el, api } from "./dom.js";
+await fetch("api/signout", { method: "POST" }).catch(() => {});   // the desk is the team, not an owner or a guest
 
 const RANK = { urgent: 0, high: 1, medium: 2, low: 3 };
 const clock = (ms) => new Date(ms + 3600e3).toISOString().slice(11, 16);

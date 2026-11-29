@@ -40,6 +40,7 @@ export function createUnits(file) {
       const unitNumber = clean(input.unitNumber, 10) || String(data.units.length + 1).padStart(2, "0");
       const location = clean(input.location, 80);
       const ssid = clean(input.ssid, 40), password = clean(input.password, 40), heating = clean(input.heating, 120);
+      const phone = (x) => clean(x, 24).replace(/[^\d+ ]/g, "").trim(), ownerPhone = phone(input.ownerPhone), guestPhone = phone(input.guestPhone), guestName = clean(input.guestName, 60) || "Demo Guest";
       const rooms = (Array.isArray(input.rooms) ? input.rooms : String(input.rooms || "").split(","))
         .map((r) => clean(typeof r === "string" ? r : r?.name, 40)).filter((r) => r && !HALLWAY.test(r)).slice(0, 12);
       const names = rooms.length ? rooms : DEFAULT_ROOMS.slice();
@@ -61,7 +62,7 @@ export function createUnits(file) {
         nearby: [], pointOfContacts: [], otherDetails: null,
         operationalInfo: { notes: null, faqs: [], checkInHints: null, legacyIds: null },
         accessInfo: { checkInSteps: [] }, equipmentAndAmenities: [],
-        city, owner, propertyName: name, added: true, addedAt: new Date(now).toISOString(),
+        city, owner, ownerPhone, propertyName: name, added: true, addedAt: new Date(now).toISOString(),
       };
       data.units.push(unit);
 
@@ -72,7 +73,7 @@ export function createUnits(file) {
           resourceId: rId, isCurrent: true, externalId: `demo-${id}`, unitResourceId: id,
           lifecycleState: "confirmed", paymentState: "paid", reservationCreatedAt: new Date(now - 7 * 864e5).toISOString(),
           arrivalDate: arrival, departureDate: departure, checkInTime: "15:00", checkOutTime: "10:00", totalPrice: 0, totalPaid: 0,
-          guest: { firstName: "Demo", lastName: "Guest", fullName: "Demo Guest", email, phone: "", country: "DE", city,
+          guest: { firstName: guestName.split(" ")[0], lastName: guestName.split(" ").slice(1).join(" "), fullName: guestName, email, phone: guestPhone, country: "DE", city,
             composition: { numberOfGuests: 2, adults: 2, children: 0, infants: 0, pets: 0 }, preferredLanguage: "en" },
           pricing: { accommodation: 0, nightlyRate: 0, taxAmount: 0, cleaningFee: 0, securityDepositFee: 0, currency: "EUR", extras: [] },
           operationalData: { guestNotes: "A demo stay added with this home.", invoiceTo: null },
@@ -81,7 +82,7 @@ export function createUnits(file) {
         const at = new Date(now - 2 * 3600e3).toISOString(), cid = `cnv-${hex()}`;
         conversation = {
           id: cid, source: "app", externalId: null, reservationResourceId: rId, listingId: null, type: "app",
-          recipientEmail: email, recipientName: "Demo Guest", hostEmail: "ops@arbio.example", guestEmail: email,
+          recipientEmail: email, recipientName: guestName, hostEmail: "ops@arbio.example", guestEmail: email,
           hasUnreadMessages: false, messageSentOn: at, messageReceivedOn: at, latestActivityAt: at,
           organisationId: "added", added: true,
           messages: [{ id: `msg-${hex()}`, conversationId: cid, body: `Hi! We just checked in to ${name}. Everything looks good so far.`,

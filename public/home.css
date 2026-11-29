@@ -312,3 +312,7 @@ i.serif,.serif{font-family:Accent,Georgia,serif;font-style:italic;font-weight:40
 .calm{color:var(--ok);font-weight:700}
 .b.ghost{border:1.5px solid var(--line)}
 .card.dark .sub,.card.dark time{color:#C9C9C3}
+
+.lock{max-width:460px}
+.in.big{height:64px;font-size:28px;letter-spacing:.3em;text-align:center;font-variant-numeric:tabular-nums}
+#signout{cursor:pointer}

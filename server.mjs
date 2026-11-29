@@ -66,6 +66,9 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
    */
   const passes = createPasses();
   const phoneOf = (w, subject) => subject.startsWith("guest:") ? reservation(w, subject.slice(6))?.guest?.phone : (w.people.find((p) => p.name === subject.slice(6))?.contacts || []).find((c) => c.type === "phone")?.value;
+  // A real text only goes to a number someone typed into the app. The numbers in the demo data belong to invented
+  // people but could reach real ones: their code stays on this server and is shown as a demo code.
+  const trusted = (w, subject) => subject.startsWith("guest:") ? !!reservation(w, subject.slice(6))?.added : !!w.people.find((p) => p.name === subject.slice(6))?.added;
   async function ticket(w, cases, from) {
     for (const x of w.log.slice(from)) {
       if (!["call", "email"].includes(x.kind) || !x.caseId) continue;
@@ -130,7 +133,7 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
       if (url.pathname === "/api/signin" && req.method === "POST") {
         live ||= start(); const { w } = await live, data = await body(req);
         let who = null;
-        if (data.role === "owner" && people(w).owners.some((o) => o.name === data.id)) who = { role: "owner", id: String(data.id) };
+        if (data.role === "owner") return send(res, 400, { error: "An owner signs in with a code to their phone: /api/verify/start {owner}." });
         if (data.role === "guest") { const r = reservation(w, String(data.id || "")); if (r) who = { role: "guest", id: guestKey(r) }; }
         if (!who) return send(res, 404, { error: "Nobody is known by that." });
         res.setHeader("set-cookie", sessions.cookie(who));
@@ -155,7 +158,6 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         try { made = addedUnits.add(data, probe.now); } catch (e) { return send(res, e.status || 400, { error: e.message }); }
         live = start(); guideState = {}; replays = new Map();
         const setup = `setup.html?unit=${encodeURIComponent(made.unit.resourceId)}&owner=${encodeURIComponent(made.unit.owner)}${made.reservation ? `&guest=${encodeURIComponent(made.reservation.resourceId)}` : ""}`;
-        if (!me) res.setHeader("set-cookie", sessions.cookie({ role: "owner", id: made.unit.owner }));   // whoever lists it owns it, and is now signed in as that owner
         return send(res, 201, { unit: made.unit.resourceId, owner: made.unit.owner, flat: made.unit.profile.name, setup, guest: made.reservation?.resourceId || null });
       }
       const drop = url.pathname.match(/^\/api\/units\/(unt-[a-f0-9]{6,20})$/);
@@ -193,17 +195,19 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         live ||= start(); const { w } = await live, data = await body(req), subject = data.guest ? `guest:${String(data.guest).slice(0, 40)}` : data.owner ? `owner:${String(data.owner).slice(0, 80)}` : "";
         const phone = subject && phoneOf(w, subject);
         if (!phone) return send(res, 404, { error: "There is no phone number on file to send a code to." });
-        const v = await verify.start(phone); passes.expect(v.id, subject);
-        return send(res, 200, { id: v.id, to: `…${String(phone).replace(/\D/g, "").slice(-3)}`, sentBy: v.local ? "this server's log (no text message service is set up)" : "text message" });
+        const demo = !trusted(w, subject), v = await verify.start(phone, { local: demo }); passes.expect(v.id, subject);
+        return send(res, 200, { id: v.id, to: `…${String(phone).replace(/\D/g, "").slice(-3)}`, sentBy: v.local ? (demo ? "this server's log (a demo-data number is never texted)" : "this server's log (no text message service is set up)") : "text message" });
       }
       if (url.pathname === "/api/verify/check" && req.method === "POST") {
-        const data = await body(req), ok = await verify.check(String(data.id || ""), String(data.code || "")), pass = ok ? passes.issue(String(data.id)) : null;
-        return pass ? send(res, 200, { pass }) : send(res, 403, { error: "That code is not right. Try again or ask for a new one." });
+        const data = await body(req), subject = passes.subjectOf?.(String(data.id || "")), ok = await verify.check(String(data.id || ""), String(data.code || "")), pass = ok ? passes.issue(String(data.id)) : null;
+        if (!pass) return send(res, 403, { error: "That code is not right. Try again or ask for a new one." });
+        if (subject?.startsWith("owner:")) res.setHeader("set-cookie", sessions.cookie({ role: "owner", id: subject.slice(6) }));   // the owner's portal opens only after the code
+        return send(res, 200, { pass, ...(subject?.startsWith("owner:") ? { owner: subject.slice(6) } : {}) });
       }
       if (url.pathname === "/api/people" && req.method === "GET") { live ||= start(); const { w } = await live; return send(res, 200, people(w)); }
       if (url.pathname.startsWith("/api/me/")) {
         live ||= start(); const { w, cases } = await live, q = url.searchParams, who = url.pathname.slice(8);
-        const ownerName = me?.role === "owner" ? me.id : me ? null : (q.get("name") || "");
+        const ownerName = me?.role === "owner" ? me.id : null;   // the portal needs an owner who typed the code
         if (who.startsWith("owner") && ownerName === null) return deny(res);
         if (who === "owner/answer" && req.method === "POST") { const data = await body(req), from = w.log.length; data.owner = ownerName || data.owner; const ok = ownerAnswers(w, cases, String(data.owner || ""), { case: String(data.case || ""), step: String(data.step || ""), yes: data.yes === true, note: String(data.note || "") }); await after(w, cases, from); return ok ? send(res, 200, ownerView(w, cases, String(data.owner))) : send(res, 404, { error: "Nothing is waiting for that answer." }); }
         if (req.method !== "GET") return send(res, 405, { error: "This method is not supported here." });

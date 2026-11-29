@@ -11,8 +11,10 @@ const FACTS = [
   ["power", "Main switch", "⚡", "Where the fuse box is", "Hallway"],
   ["water", "Water stop", "🚰", "Where to turn the water off", "Bathroom"],
 ];
-const d = { name: "", owner: q.get("owner") || "", city: "Berlin", area: 55, floor: 1, location: "", rooms: ["Living room", "Bedroom", "Kitchen", "Bathroom"], demo: true, ssid: "", password: "", router: "Hallway", facts: {} };
+const d = { name: "", owner: q.get("owner") || "", ownerPhone: "", guestName: "Demo Guest", guestPhone: "", city: "Berlin", area: 55, floor: 1, location: "", rooms: ["Living room", "Bedroom", "Kitchen", "Bathroom"], demo: true, ssid: "", password: "", router: "Hallway", facts: {} };
 let step = 1, made = null, plan = null, busy = false;
+let signedIn = false;
+try { const me = await api("api/session"); if (me.role === "owner") { signedIn = true; d.owner = me.id; } } catch { /* not signed in: the owner types their name */ }
 if (q.get("owner")) $("leave").href = `owner.html?name=${encodeURIComponent(q.get("owner"))}`;
 
 const toast = (text) => { const t = el("div", { class: "toast", text }); document.body.append(t); setTimeout(() => t.remove(), 2600); };
@@ -33,14 +35,16 @@ function one() {
     el("p", { class: "sub", text: "Just enough to draw it. Everything can change later." }),
     el("div", { class: "card form wide" },
       field("Name", input("name", { placeholder: "e.g. Kreuzberg Loft 4", maxlength: "60", required: true })),
-      el("div", { class: "two" }, field("Owner", input("owner", { placeholder: "Your name", maxlength: "60" })), field("City", input("city", { maxlength: "40" }))),
+      signedIn ? el("p", { class: "sub", text: `Listing as ${d.owner}` }) : el("div", { class: "two" }, field("Owner", input("owner", { placeholder: "Your name", maxlength: "60" })), field("Your mobile, for sign-in codes", input("ownerPhone", { type: "tel", placeholder: "+49 170 1234567", maxlength: "24" }))),
+      el("div", { class: "two" }, field("City", input("city", { maxlength: "40" }))),
       el("div", { class: "two" }, field("Size, m²", input("area", { type: "number", min: "8", max: "500" })), field("Floor", input("floor", { type: "number", min: "0", max: "60" }))),
       field("Where in the building", input("location", { placeholder: "e.g. 2nd floor, left", maxlength: "80" })),
       el("span", { class: "fl", text: "Rooms" }),
       el("div", { class: "spotchips" }, ROOMS.concat(d.rooms.filter((r) => !ROOMS.includes(r))).map((r) => el("button", { type: "button", class: `pill${d.rooms.includes(r) ? " dark" : ""}`, text: r, onclick: () => { d.rooms = d.rooms.includes(r) ? d.rooms.filter((x) => x !== r) : [...d.rooms, r]; paint(); } }))),
       el("div", { class: "row" }, custom, el("button", { class: "pill", type: "button", text: "+ Add", onclick: add })),
-      el("label", { class: "check" }, Object.assign(el("input", { type: "checkbox", ...(d.demo ? { checked: true } : {}) }), { onchange: (e) => { d.demo = e.target.checked; } }), el("span", { text: "Add a demo guest, staying now, to show the renter app" }))),
-    el("div", { class: "foot2" }, el("button", { class: "b ok big", type: "button", text: "Next →", onclick: () => { if (!d.name.trim()) return toast("Give the home a name."); if (!d.rooms.length) return toast("Pick at least one room."); step = 2; paint(); } })),
+      d.demo ? el("div", { class: "two" }, field("Demo guest", input("guestName", { maxlength: "60" })), field("Guest's mobile, for the door code", input("guestPhone", { type: "tel", placeholder: "optional", maxlength: "24" }))) : null,
+      el("label", { class: "check" }, Object.assign(el("input", { type: "checkbox", ...(d.demo ? { checked: true } : {}) }), { onchange: (e) => { d.demo = e.target.checked; paint(); } }), el("span", { text: "Add a demo guest, staying now, to show the renter app" }))),
+    el("div", { class: "foot2" }, el("button", { class: "b ok big", type: "button", text: "Next →", onclick: () => { if (!d.name.trim()) return toast("Give the home a name."); if (!d.owner.trim()) return toast("Give your name as the owner."); if (!d.rooms.length) return toast("Pick at least one room."); step = 2; paint(); } })),
   ];
 }
 
@@ -62,7 +66,7 @@ async function save() {
   if (busy) return; busy = true; paint();
   try {
     if (!made) {
-      made = await api("api/units", { method: "POST", json: { name: d.name, owner: d.owner, city: d.city, area: d.area, floor: d.floor, location: d.location, rooms: d.rooms, ssid: d.ssid, password: d.password, router: d.router, demo: d.demo } });
+      made = await api("api/units", { method: "POST", json: { name: d.name, owner: d.owner, ownerPhone: d.ownerPhone, guestName: d.guestName, guestPhone: d.guestPhone, city: d.city, area: d.area, floor: d.floor, location: d.location, rooms: d.rooms, ssid: d.ssid, password: d.password, router: d.router, demo: d.demo } });
       for (const [key, name] of FACTS) { const f = d.facts[key]; if (f?.note.trim()) await api(`api/units/${made.unit}/home/spots`, { method: "POST", json: { name, where: f.room, note: f.note } }); }
     }
     step = 3;
@@ -108,7 +112,7 @@ function four() {
     el("div", { class: "options" },
       made.guest ? el("a", { class: "option dark", href: `guest.html?r=${encodeURIComponent(made.guest)}` }, el("span", { class: "oi", text: "◉" }), el("b", { text: "Open as the renter" }), el("span", { text: "The demo guest's app: ask, find, fix it with the voice guide." }), el("span", { class: "pill lime", text: "Live demo →" })) : null,
       el("a", { class: "option", href: made.setup }, el("span", { class: "oi", text: "✎" }), el("b", { text: "Finish the setup" }), el("span", { text: "More spots, tag them with the camera, who to call." }), el("span", { class: "pill dark", text: "Set up →" }))),
-    el("div", { class: "foot2" }, el("a", { class: "b ghost big", href: `owner.html?name=${owner}`, text: "Your flats" })),
+    el("div", { class: "foot2" }, el("a", { class: "b ghost big", href: `owner.html?name=${owner}`, text: signedIn ? "Your flats" : "Sign in to your flats" })),
   ];
 }
 
