@@ -1,9 +1,9 @@
-# Kümmerer
+# Settled
 
 Guest problems as cases that only close on proof. Built on Arbio's data pack for BIG BERLIN HACK
 (`data/arbio/`, everything in it is invented by Arbio).
 
-A *Kümmerer* is the person who takes care of something until it is really sorted. That is the job:
+The guest is settled in the flat, and the problem is settled: finished, with proof. That is the job:
 
 1. **Read.** Every guest chat becomes closed questions for a decision model: what is the problem, how urgent,
    is a child or someone's health involved, is the guest still waiting. Each answer points at the exact message.
@@ -44,8 +44,8 @@ with a list. `guide.html?case=<id>` is that person's screen, in any phone browse
 
     cp .env.example .env            # add GEMINI_API_KEY
     npm test                        # no key and no network needed
-    node --env-file=.env kuemmerer.mjs board              # the board on Saturday 10:00
-    node --env-file=.env kuemmerer.mjs replay --notes     # the rest of the day, event by event
+    node --env-file=.env settled.mjs board              # the board on Saturday 10:00
+    node --env-file=.env settled.mjs replay --notes     # the rest of the day, event by event
     npm start                       # the API on http://localhost:8788
 
 Add `--fake` to any command to use a keyword stand-in for the model (`test/fake.mjs`). It is for working on

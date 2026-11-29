@@ -124,5 +124,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const decide = fake ? (await import("./test/fake.mjs")).fakeDecide : createDecider({ apiKey: process.env.GEMINI_API_KEY }).decide;
   const port = Number(process.env.PORT) || 8788, host = process.env.HOST || "127.0.0.1";
   process.on("unhandledRejection", (e) => console.error("Background job failed:", e?.message || e));
-  createServer(createApp({ decide })).listen(port, host, () => console.log(`Kümmerer is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
+  createServer(createApp({ decide })).listen(port, host, () => console.log(`Settled is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
 }

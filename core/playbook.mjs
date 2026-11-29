@@ -12,7 +12,7 @@
 import { unit, reservation, guestName, bookingsOf, arrives, leaves, freeFlats, nextArrival, hhmm, day, inStay } from "./world.mjs";
 import { canExtend } from "./findings.mjs";
 
-export const TEAMS = { gc: "Guest Communication", pm: "Property Management", ge: "Guest Experience", ops: "Central Ops", clean: "Cleaning partner", tech: "Technician", owner: "Owner", system: "Kümmerer" };
+export const TEAMS = { gc: "Guest Communication", pm: "Property Management", ge: "Guest Experience", ops: "Central Ops", clean: "Cleaning partner", tech: "Technician", owner: "Owner", system: "Settled" };
 export const SLA_MINUTES = { urgent: 5, high: 120, medium: 480, low: 1440 };
 
 /** Who to contact for a role, from people.json. */

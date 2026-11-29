@@ -14,8 +14,8 @@ missing. Work in order. Each task ends with its check passing, `npm test` green 
 
 ## 1. First real run
 
-- `node --env-file=.env kuemmerer.mjs board --notes > out/board.txt` and
-  `node --env-file=.env kuemmerer.mjs replay --notes > out/replay.txt`.
+- `node --env-file=.env settled.mjs board --notes > out/board.txt` and
+  `node --env-file=.env settled.mjs replay --notes > out/replay.txt`.
 - Read both against `data/arbio/SITUATIONS.md`. List every case that is wrong: wrong kind, wrong urgency, a case
   that should not exist (an old, settled topic), a missing case.
 - Fix causes, not single cases: question wording and criteria in `core/triage.mjs`, thresholds, the 72 hour window.

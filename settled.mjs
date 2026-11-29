@@ -1,6 +1,6 @@
 // Command line.
-//   node --env-file=.env kuemmerer.mjs board  [data/arbio]                 the board at the snapshot
-//   node --env-file=.env kuemmerer.mjs replay [data/arbio] [--until 2026-11-28T18:00] [--manual]
+//   node --env-file=.env settled.mjs board  [data/arbio]                 the board at the snapshot
+//   node --env-file=.env settled.mjs replay [data/arbio] [--until 2026-11-28T18:00] [--manual]
 //   add --fake to run with the stand-in reader (no key, no network)
 import { mkdirSync, writeFileSync } from "node:fs";
 import { loadWorld, hhmm, day, at } from "./core/world.mjs";

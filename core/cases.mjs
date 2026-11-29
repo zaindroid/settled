@@ -92,8 +92,8 @@ export function work(w, c, { autopilot = false } = {}) {
 function send(w, c, text) {
   act(w, { kind: "message", to: c.guest || "guest", text, caseId: c.id });
   const conv = c.reservation && conversationOf(w, c.reservation);
-  if (conv) conv.messages.push({ id: `k-${w.log.length}`, body: text, isIncoming: false, sentBy: "Kümmerer", date: new Date(w.now).toISOString() });
-  note(w, c, "message", text, "Kümmerer");
+  if (conv) conv.messages.push({ id: `k-${w.log.length}`, body: text, isIncoming: false, sentBy: "Settled", date: new Date(w.now).toISOString() });
+  note(w, c, "message", text, "Settled");
 }
 
 /** The board at the snapshot. */
