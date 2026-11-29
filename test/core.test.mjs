@@ -139,7 +139,7 @@ test("live camera: a frame places the person by tagged spot, landmark in view, o
   const model = (room, seen = [], match = false) => async (input, questions) => {
     assert.equal(input.filter((b) => b.type === "image").length, 1 + (questions.r0 ? 1 : 0));
     const out = { room: { probabilities: Object.fromEntries(Object.keys(questions.room.criteria).map((k) => [k, k === room ? 0.9 : 0.01])) } };
-    for (const [k, q] of Object.entries(questions)) if (k !== "room") out[k] = { noul: k.startsWith("r") ? (match ? 0.95 : 0.05) : seen.some((name) => q.instructions.includes(name)) ? 0.9 : 0.05 };
+    for (const [k, q] of Object.entries(questions)) if (k !== "room") out[k] = { noul: k.startsWith("r") ? (match ? 0.95 : 0.05) : seen.some((name) => q.instructions.toLowerCase().includes(name.toLowerCase())) ? 0.9 : 0.05 };
     return out;
   };
   const refs = [{ mark, name: mark.name, buf: jpg }];

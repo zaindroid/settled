@@ -280,7 +280,7 @@ async function guestWrites(w, cases, event, text, decide, autopilot) {
     const c = newCase(w, { category: kind, unitId: r.unitResourceId, reservationId: r.resourceId, urgency: urgencyFor(kind, PROBLEMS.includes(kind) ? "high" : "medium", { hoursToArrival: (arrives(r) - w.now) / H }), quote: text, reading: { language: languageOf(w, r), flags: {}, evidence: { main: u.line } }, situation: situationOf(w, r.resourceId, r.unitResourceId) || event.situation || null, parent: primary?.id || null, ...extra });
     cases.push(c); created.push(c); return c;
   };
-  for (const x of hits.length ? hits : primary ? [{ c: primary }] : []) note(w, x.c, "guest", text, guestName(r));
+  for (const x of hits.length ? hits : primary ? [{ c: primary }] : []) note(w, x.c, "guest", text, `${guestName(r)}${event.via ? ` (${event.via})` : ""}`);
   let closed = null;
   for (const x of hits) {
     const c = x.c, p = step(c, "proof"), claimed = c.status === "done" || c.steps.some((s) => s.kind === "ask" && s.state === "done" && /fixed|done|finished|repaired/i.test(s.note || ""));

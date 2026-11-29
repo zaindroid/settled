@@ -11,12 +11,15 @@
 //   POST /api/cases/<id>/see?heading=           one frame of the live camera: where is the phone on the plan?
 //   POST /api/cases/<id>/tag?name=&note=        tag the spot you are at with a name and a reference frame
 import { createServer } from "node:http";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadWorld, at, act } from "./core/world.mjs";
+import { loadWorld, at, reservation, guestName, inStay } from "./core/world.mjs";
 import { createDecider } from "./core/decide.mjs";
-import { openDay, replay, board, work, approveStep, localise } from "./core/cases.mjs";
+import { openDay, replay, happen, board, work, approveStep, localise, languageOf } from "./core/cases.mjs";
+import { createListener } from "./core/listen.mjs";
+import { createSpeaker } from "./core/speak.mjs";
+import { createWhatsApp, signedByVonage, sameSecret, sameNumber } from "./core/whatsapp.mjs";
 import { createGenerator } from "./core/generate.mjs";
 import { createWriter } from "./core/write.mjs";
 import { guideFor, direction, placeAt, roomSaid, checkPhoto } from "./core/guide.mjs";
@@ -25,9 +28,9 @@ import { see, createLandmarks, createSteadier } from "./core/see.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ttf": "font/ttf" };
-const SECURITY = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'self'" };
+const SECURITY = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "content-security-policy": "default-src 'self'; style-src 'self'; script-src 'self'; media-src 'self' blob: data:; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'" };
 
-export function createApp({ decide, write = null, dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places") }) {
+export function createApp({ decide, write = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", whatsappGuest = "", dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places"), outDir = join(ROOT, "out") }) {
   let live = null, replays = new Map(), guideState = {};
   const positions = createPositions(), landmarks = createLandmarks(placesDir), steady = createSteadier();
   const raw = (req, limit) => new Promise((done, fail) => { const chunks = []; let size = 0; req.on("data", (c) => { size += c.length; if (size > limit) { fail(Object.assign(new Error("too large"), { status: 413 })); req.destroy(); } else chunks.push(c); }); req.on("end", () => done(Buffer.concat(chunks))); req.on("error", fail); });
@@ -35,6 +38,39 @@ export function createApp({ decide, write = null, dataDir = join(ROOT, "data", "
   const start = async () => { const w = loadWorld(dataDir); return { w, cases: await openDay(w, decide, { autopilot: false, write }) }; };
   const send = (res, status, body, type = "application/json") => { res.writeHead(status, { ...SECURITY, "content-type": type, "cache-control": "no-store" }); res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
   const body = (req, limit = 4096) => new Promise((done, fail) => { let s = ""; req.on("data", (c) => { s += c; if (s.length > limit) { fail(new Error("too large")); req.destroy(); } }); req.on("end", () => { try { done(s ? JSON.parse(s) : {}); } catch { fail(new Error("not JSON")); } }); req.on("error", fail); });
+
+  // a case by its id, or by its situation ("S01": the guest's problem there), so a link stays the same across restarts
+  const caseOf = (cases, key) => cases.find((x) => x.id === key) || cases.filter((x) => x.situation === key).sort((x, y) => (y.category === "broken") - (x.category === "broken") || x.proactive - y.proactive)[0] || null;
+  const logLook = (entry) => { try { mkdirSync(outDir, { recursive: true }); appendFileSync(join(outDir, "see.jsonl"), JSON.stringify(entry) + "\n"); } catch { /* the log must never break a look */ } };
+
+  const runReplay = (untilText) => {
+    if (!replays.has(untilText)) { const run = (async () => { const w = loadWorld(dataDir), cases = await openDay(w, decide, { autopilot: true, write }), first = board(w, cases); return { start: first, steps: await replay(w, cases, decide, { until: at(untilText), autopilot: true, write }) }; })(); run.catch(() => replays.delete(untilText)); replays.set(untilText, run); }
+    return replays.get(untilText);
+  };
+  const sniffAudio = (b) => (b.length > 12 && b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WAVE" ? "audio/wav" : b.length > 4 && b.subarray(0, 4).toString() === "OggS" ? "audio/ogg" : null);
+  /** The reservation a message belongs to: named directly, by a case or situation, or by the guest's name. */
+  const bookingOf = (w, cases, { reservation: id, case: key, guest } = {}) => (id && reservation(w, String(id))) || (key && caseOf(cases, String(key)) && reservation(w, caseOf(cases, String(key)).reservation))
+    || (guest && w.reservations.filter((r) => guestName(r).toLowerCase().includes(String(guest).toLowerCase())).sort((a, b) => inStay(w, b) - inStay(w, a) || b.arrivalDate.localeCompare(a.arrivalDate))[0]) || null;
+  /**
+   * A guest message from outside the replay: typed, spoken or sent by WhatsApp. It enters the live board the
+   * same way a chat message does, a minute after the last thing that happened there.
+   */
+  async function guestSays(r, text, via) {
+    const { w, cases } = await live, before = w.log.length;
+    await happen(w, cases, { at: new Date(w.now + 60000).toISOString(), kind: "guest_message", by: `guest (${guestName(r)})`, text: String(text).slice(0, 1000), via, situation: null, refs: { reservationResourceId: r.resourceId } }, decide, { autopilot: false, write });
+    const mine = cases.filter((c) => c.reservations.includes(r.resourceId)), replies = w.log.slice(before).filter((x) => x.kind === "message" && x.to === guestName(r)).map((x) => x.sent || x.text);
+    return { guest: guestName(r), via, text, replies, cases: mine.filter((c) => c.timeline.some((t) => t.at === w.now)).map((c) => ({ id: c.id, title: c.title, urgency: c.urgency, status: c.status })), board: board(w, cases) };
+  }
+  // the instruction on the guide in the guest's own language, when the guest is the one being guided
+  const said = new Map();
+  async function sayIn(w, c, guide, text) {
+    const lang = c.language || "en";
+    if (!write || lang === "en" || guide.next?.who !== "guest") return { say: text, sayLanguage: "en" };
+    const key = `${lang}\n${text}`;
+    if (!said.has(key)) said.set(key, write({ text, language: lang, keep: w.units.map((u) => u.name) }).then((o) => (o.ok ? o.text : null)).catch(() => null));
+    const out = await said.get(key);
+    return out ? { say: out, sayLanguage: lang, saySource: text } : { say: text, sayLanguage: "en" };
+  }
 
   return async function app(req, res) {
     try {
@@ -45,8 +81,46 @@ export function createApp({ decide, write = null, dataDir = join(ROOT, "data", "
       if (url.pathname === "/api/replay" && req.method === "GET") {
         const untilText = url.searchParams.get("until") || "2026-11-29T02:00:00+01:00", until = at(untilText);
         if (!Number.isFinite(until)) return send(res, 400, { error: "until must be a date and time." });
-        if (!replays.has(untilText)) { const run = (async () => { const w = loadWorld(dataDir), cases = await openDay(w, decide, { autopilot: true, write }), first = board(w, cases); return { start: first, steps: await replay(w, cases, decide, { until, autopilot: true, write }) }; })(); run.catch(() => replays.delete(untilText)); replays.set(untilText, run); }
-        return send(res, 200, await replays.get(untilText));
+        return send(res, 200, await runReplay(untilText));
+      }
+      if (url.pathname === "/api/events" && req.method === "GET") { // the replay as a stream, one event every `speed` ms
+        const speed = Math.min(10000, Math.max(0, Number(url.searchParams.get("speed")) || 800)), untilText = url.searchParams.get("until") || "2026-11-29T02:00:00+01:00";
+        if (!Number.isFinite(at(untilText))) return send(res, 400, { error: "until must be a date and time." });
+        const run = await runReplay(untilText);
+        res.writeHead(200, { ...SECURITY, "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+        let i = -1, timer = null; const put = (name, data) => res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+        const next = () => { i++; if (i >= run.steps.length) { put("end", { steps: run.steps.length }); return res.end(); } put("step", { index: i, of: run.steps.length, ...run.steps[i] }); timer = setTimeout(next, speed); };
+        put("start", run.start); timer = setTimeout(next, speed); req.on("close", () => clearTimeout(timer)); return;
+      }
+      if (url.pathname === "/api/guest/message" && req.method === "POST") {
+        live ||= start(); const { w, cases } = await live, data = await body(req), r = bookingOf(w, cases, data), text = String(data.text || "").trim();
+        if (!r) return send(res, 404, { error: "No booking found for that guest." });
+        if (!text) return send(res, 400, { error: "The message is empty." });
+        return send(res, 200, await guestSays(r, text, "typed"));
+      }
+      if (url.pathname === "/api/guest/voice" && req.method === "POST") { // a spoken message: WAV or Ogg Opus in the body
+        live ||= start(); const { w, cases } = await live, r = bookingOf(w, cases, Object.fromEntries(url.searchParams));
+        if (!r) return send(res, 404, { error: "No booking found for that guest." });
+        if (!listen) return send(res, 503, { error: "Speech to text is not set up on this server." });
+        const buf = await raw(req, 6 * 1024 * 1024), mime = sniffAudio(buf);
+        if (!mime) return send(res, 415, { error: "Please send the recording as WAV or Ogg Opus." });
+        const heard = await listen(buf, mime, { language: languageOf(w, r) });
+        if (!heard.text) return send(res, 200, { guest: guestName(r), via: "voice", text: "", replies: [], heard: false });
+        return send(res, 200, { ...(await guestSays(r, heard.text, "voice")), heard: true });
+      }
+      if (url.pathname === "/webhooks/whatsapp" && req.method === "POST") { // Vonage Messages API, inbound
+        const rawBody = await raw(req, 256 * 1024);
+        if (!signedByVonage(req.headers.authorization, rawBody, signatureSecret) && !sameSecret(url.searchParams.get("secret"), webhookSecret)) return send(res, 401, { error: "Not signed." });
+        let m; try { m = JSON.parse(rawBody.toString("utf8")); } catch { return send(res, 400, { error: "not JSON" }); }
+        live ||= start(); const { w, cases } = await live, from = String(m.from || "");
+        const r = w.reservations.filter((x) => sameNumber(x.guest?.phone, from)).sort((a, b) => inStay(w, b) - inStay(w, a))[0] || bookingOf(w, cases, { reservation: whatsappGuest }) || bookingOf(w, cases, { case: "S01" });
+        let text = m.message_type === "text" ? String(m.text || "") : "", via = "WhatsApp";
+        if (m.message_type === "audio" && m.audio?.url && listen && whatsapp) { const voice = await whatsapp.fetchMedia(m.audio.url, 6 * 1024 * 1024), mime = sniffAudio(voice); if (mime) { text = (await listen(voice, mime, { language: languageOf(w, r) })).text; via = "WhatsApp voice"; } }
+        if (!r || !text.trim()) return send(res, 200, { ok: true, taken: false });
+        const out = await guestSays(r, text, via);
+        let sent = { sent: false, reason: "WhatsApp is not set up." };
+        if (whatsapp?.ready && out.replies.length) { try { sent = await whatsapp.send(from, out.replies.join("\n\n")); } catch (e) { sent = { sent: false, reason: e.message }; } }
+        return send(res, 200, { ok: true, taken: true, guest: out.guest, via, text, replies: out.replies, sent });
       }
       const approve = url.pathname.match(/^\/api\/cases\/(C\d{2,3})\/approve$/);
       if (approve && req.method === "POST") {
@@ -58,25 +132,32 @@ export function createApp({ decide, write = null, dataDir = join(ROOT, "data", "
         return send(res, 200, board(w, cases));
       }
       // ---- the on-site guide: where to go in the flat, what to do there, and the photo that proves it ----
-      const g = url.pathname.match(/^\/api\/cases\/(C\d{2,3})\/(guide|see|tag|position|position\/events|guide\/([a-z0-9-]{1,40})\/photo)$/);
+      const g = url.pathname.match(/^\/api\/cases\/(C\d{2,3}|S\d{2})\/(guide|speak|see|tag|position|position\/events|guide\/([a-z0-9-]{1,40})\/photo)$/);
       if (g) {
-        live ||= start(); const { w, cases } = await live, c = cases.find((x) => x.id === g[1]);
+        live ||= start(); const { w, cases } = await live, c = caseOf(cases, g[1]);
         if (!c) return send(res, 404, { error: "Unknown case." });
         const state = (guideState[c.id] ||= {}), marks = () => landmarks.list(c.unit), guide = guideFor(w, c, state, marks()), where = () => positions.get(c.id).last;
         const view = () => { const { figure, ...rest } = guideFor(w, c, state, marks()); return { ...rest, title: c.title, guest: c.guest, language: c.language, position: where(), say: direction(guideFor(w, c, state, marks()), where()) }; };
-        if (g[2] === "guide" && req.method === "GET") return send(res, 200, view());
+        const viewL = async () => { const v = view(); return { ...v, ...(await sayIn(w, c, guide, v.say)) }; };
+        if (g[2] === "guide" && req.method === "GET") return send(res, 200, await viewL());
+        if (g[2] === "speak" && req.method === "GET") { // the instruction as speech, in the guest's language
+          if (!speak) return send(res, 503, { error: "Text to speech is not set up on this server." });
+          const v = await viewL(), audio = await speak(v.say);
+          res.writeHead(200, { ...SECURITY, "content-type": audio.mime, "cache-control": "no-store", "content-length": audio.audio.length }); return res.end(audio.audio);
+        }
         if (g[2] === "position/events" && req.method === "GET") {
           res.writeHead(200, { ...SECURITY, "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
-          const push = (p) => res.write(`data: ${JSON.stringify({ position: p, say: direction(guideFor(w, c, state), p) })}\n\n`);
+          const push = async (p) => { const now = guideFor(w, c, state, marks()), told = await sayIn(w, c, now, direction(now, p)); if (!res.writableEnded) res.write(`data: ${JSON.stringify({ position: p, ...told })}\n\n`); };
           push(where()); const stop = positions.subscribe(c.id, push); req.on("close", stop); return;
         }
         if (g[2] === "see" && req.method === "POST") { // one frame of the live camera
           const buf = await raw(req, 2 * 1024 * 1024), mime = sniff(buf);
           if (!mime) return send(res, 415, { error: "Please send a JPEG, PNG or WebP frame." });
           const refPhotos = marks().slice(-5).map((mark) => ({ mark, name: mark.name, buf: landmarks.photo(c.unit, mark.photo) })).filter((r) => r.buf);
-          const look = await see({ buf, mime, guide, refPhotos, decide }), p = steady(c.id, look), heading = Number(url.searchParams.get("heading"));
+          const t0 = Date.now(), look = await see({ buf, mime, guide, refPhotos, decide, near: where()?.room || null }), p = steady(c.id, look), heading = Number(url.searchParams.get("heading"));
           if (p) positions.set(c.id, { ...p, heading_deg: Number.isFinite(heading) ? heading : null });
-          return send(res, 200, { ...view(), seen: { room: look.room, sure: look.sure, visible: look.visible, match: look.match, moved: !!p } });
+          logLook({ at: new Date().toISOString(), case: c.id, unit: guide.unit, bytes: buf.length, ms: Date.now() - t0, rooms: look.rooms, room: look.room, sure: look.sure, visible: look.visible, match: look.match, refs: refPhotos.length, moved: !!p, to: p ? p.roomName : null, reason: look.position?.reason || null });
+          return send(res, 200, { ...(await viewL()), seen: { room: look.room, sure: look.sure, visible: look.visible, match: look.match, moved: !!p } });
         }
         if (g[2] === "tag" && req.method === "POST") { // "this spot is the fuse box": a name, the place, a reference photo
           const name = String(url.searchParams.get("name") || "").trim().slice(0, 60), at = where();
@@ -85,17 +166,17 @@ export function createApp({ decide, write = null, dataDir = join(ROOT, "data", "
           const buf = await raw(req, 2 * 1024 * 1024);
           if (sniff(buf) !== "image/jpeg") return send(res, 415, { error: "Please send a JPEG frame." });
           const mark = landmarks.add(c.unit, { name, room: at.room, x: at.x, y: at.y, note: url.searchParams.get("note"), buf });
-          return send(res, 201, { ...view(), tagged: { id: mark.id, name: mark.name, room: at.roomName } });
+          return send(res, 201, { ...(await viewL()), tagged: { id: mark.id, name: mark.name, room: at.roomName } });
         }
         if (g[2] === "position" && req.method === "POST") {
           const data = await body(req);
           let spot = { x: Number(data.x), y: Number(data.y), heading_deg: data.heading_deg == null ? null : Number(data.heading_deg), room: data.room ? String(data.room).slice(0, 60) : null, pin: data.pin ? String(data.pin).slice(0, 60) : null, source: ["tap", "sensors", "room", "photo"].includes(data.source) ? data.source : "tap" };
           let heard = null;
-          if (data.said) { heard = await roomSaid({ guide, text: String(data.said).slice(0, 400), decide }); if (!heard) return send(res, 200, { ...view(), heard: null }); spot = { room: heard.room, source: "said" }; }
+          if (data.said) { heard = await roomSaid({ guide, text: String(data.said).slice(0, 400), decide }); if (!heard) return send(res, 200, { ...(await viewL()), heard: null }); spot = { room: heard.room, source: "said" }; }
           const p = placeAt(guide, spot);
           if (!p) return send(res, 400, { error: "That place is not on the plan." });
           positions.set(c.id, { ...p, reason: data.said ? `heard: "${String(data.said).slice(0, 80)}"` : spot.source });
-          return send(res, 200, { ...view(), heard });
+          return send(res, 200, { ...(await viewL()), heard });
         }
         if (g[3] && req.method === "POST") {
           const task = guide.tasks.find((t) => t.id === g[3]);
@@ -107,7 +188,7 @@ export function createApp({ decide, write = null, dataDir = join(ROOT, "data", "
           positions.set(c.id, { ...placeAt(guide, { pin: task.pin, source: "photo" }), reason: `photo: ${task.pinName}` });
           c.timeline.push({ at: w.now, kind: result.done ? "proof photo" : "photo rejected", by: task.who, text: result.done ? `${task.pinName}: photo accepted.` : `${task.pinName}: ${result.problems.join(", ")}.` });
           if (result.done) c.evidence.push({ about: "photo", text: `${task.photo.ask}: accepted (${result.score})` });
-          return send(res, 200, { ...view(), result });
+          return send(res, 200, { ...(await viewL()), result });
         }
         return send(res, 405, { error: "This method is not supported here." });
       }
@@ -127,5 +208,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const port = Number(process.env.PORT) || 8788, host = process.env.HOST || "127.0.0.1";
   process.on("unhandledRejection", (e) => console.error("Background job failed:", e?.message || e));
   const write = fake ? null : createWriter({ generate: createGenerator({ apiKey: process.env.GEMINI_API_KEY }).generate });
-  createServer(createApp({ decide, write })).listen(port, host, () => console.log(`Settled is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
+  const env = process.env, voice = env.GRADIUM_API_KEY && !fake ? { listen: createListener({ apiKey: env.GRADIUM_API_KEY }).listen, speak: createSpeaker({ apiKey: env.GRADIUM_API_KEY }).speak } : {};
+  const whatsapp = createWhatsApp({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_WHATSAPP_NUMBER });
+  createServer(createApp({ decide, write, ...voice, whatsapp, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "", whatsappGuest: env.WHATSAPP_GUEST || "" })).listen(port, host, () => console.log(`Settled is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
 }

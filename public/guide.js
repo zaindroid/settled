@@ -6,7 +6,7 @@ import { mountMap } from "./map.js";
 import { advance, createStepDetector, compassOf } from "./pose.js";
 
 const id = new URLSearchParams(location.search).get("case") || "";
-const path = `/api/cases/${encodeURIComponent(id)}`;
+const path = `api/cases/${encodeURIComponent(id)}`;
 let guide = null, map = null, position = null, heading = null, following = false;
 
 function show(g) {
@@ -31,12 +31,38 @@ function show(g) {
 }
 async function move(spot) { try { show(await api(`${path}/position`, { method: "POST", json: spot })); } catch (e) { $("where").textContent = e.message; } }
 
-// read aloud: the browser's own voice, so it works offline and on every phone
-function speak() {
+// Read aloud. The server speaks the instruction in the guest's language (Gradium); when that is not there
+// or too slow, the browser's own voice says it. Phones only play sound after a tap, so the first tap on any
+// button "unlocks" one audio element that is reused for every later sentence.
+const LOCALE = { en: "en-GB", de: "de-DE", it: "it-IT", fr: "fr-FR", es: "es-ES", pl: "pl-PL" };
+const player = new Audio(); player.preload = "auto"; player.setAttribute("playsinline", "");
+const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+let unlocked = false, speakTurn = 0, serverVoice = true;
+function unlock() {
+  if (unlocked) return; unlocked = true;
+  try { player.src = SILENCE; player.play().catch(() => {}); } catch { /* no sound on this device */ }
+  try { if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } } catch { /* fine */ }
+}
+function browserVoice(text) {
   if (!("speechSynthesis" in window)) return;
   speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance($("now").textContent); u.lang = "en-GB"; u.rate = 0.98; speechSynthesis.speak(u);
+  const u = new SpeechSynthesisUtterance(text); u.lang = LOCALE[guide?.sayLanguage] || "en-GB"; u.rate = 0.98; speechSynthesis.speak(u);
 }
+async function speak() {
+  const text = $("now").textContent, turn = ++speakTurn;
+  if (!text) return;
+  try { speechSynthesis?.cancel(); player.pause(); } catch { /* nothing was playing */ }
+  if (serverVoice) {
+    try {
+      const control = new AbortController(), timer = setTimeout(() => control.abort(), 6000);
+      const res = await fetch(`${path}/speak`, { signal: control.signal }); clearTimeout(timer);
+      if (res.status === 503) serverVoice = false;
+      if (res.ok && turn === speakTurn) { const url = URL.createObjectURL(await res.blob()); player.src = url; player.onended = () => URL.revokeObjectURL(url); await player.play(); return; }
+    } catch { /* fall back to the browser's voice below */ }
+  }
+  if (turn === speakTurn) browserVoice(text);
+}
+document.addEventListener("pointerdown", unlock, { once: true, capture: true });
 
 // where you are, from what you say
 $("sayForm").addEventListener("submit", async (e) => {
@@ -47,19 +73,22 @@ $("sayForm").addEventListener("submit", async (e) => {
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 $("talk").hidden = !Recognition;
 $("talk").addEventListener("click", () => {
-  const r = new Recognition(); r.lang = "en-GB"; r.interimResults = false; $("talk").dataset.on = "1";
+  const r = new Recognition(); r.lang = LOCALE[guide?.language] || "en-GB"; r.interimResults = false; $("talk").dataset.on = "1";
   r.onresult = (ev) => { $("said").value = ev.results[0][0].transcript; $("sayForm").requestSubmit(); };
   r.onend = () => { $("talk").dataset.on = ""; }; r.onerror = () => { $("talk").dataset.on = ""; $("where").textContent = "I did not hear that. Type it instead."; };
   r.start();
 });
 
-// steps and compass between the fixes. iPhone asks for permission, and only from a tap.
+// steps and compass between the fixes. iPhone asks for permission, and only from a tap: the request has to
+// start inside the tap, before anything else is awaited.
+function askMotion() {
+  const asks = [window.DeviceMotionEvent, window.DeviceOrientationEvent].filter((E) => E && typeof E.requestPermission === "function").map((E) => E.requestPermission().catch(() => "denied"));
+  return Promise.all(asks).then((answers) => answers.every((a) => a === "granted"));
+}
 $("follow").addEventListener("click", async () => {
   if (following) { following = false; $("follow").dataset.on = ""; $("follow").textContent = "Follow my steps"; return; }
   if (!position) { $("where").textContent = "First tap the plan where you are. Then I can follow your steps."; return; }
-  try {
-    for (const E of [window.DeviceMotionEvent, window.DeviceOrientationEvent]) if (E && typeof E.requestPermission === "function" && (await E.requestPermission()) !== "granted") throw new Error("Motion access was not allowed. Tap the plan instead.");
-  } catch (e) { $("where").textContent = e.message; return; }
+  if (!(await askMotion())) { $("where").textContent = "Motion access was not allowed. Tap the plan instead."; return; }
   following = true; $("follow").dataset.on = "1"; $("follow").textContent = "Following your steps";
 });
 const isStep = createStepDetector(); let lastSent = 0;
@@ -73,12 +102,24 @@ window.addEventListener("devicemotion", (e) => {
   if (performance.now() - lastSent > 700) { lastSent = performance.now(); move({ x: next.x, y: next.y, heading_deg: heading, source: "sensors" }); }
 });
 
-// the proof photo
+// the proof photo. A phone photo is 3 to 12 MB (and HEIC on some iPhones): it is drawn onto a canvas and sent
+// as a JPEG of at most 1600 px, which every phone browser can do.
+async function shrink(file, max = 1600) {
+  try {
+    const bitmap = "createImageBitmap" in window ? await createImageBitmap(file, { imageOrientation: "from-image" }).catch(() => null) : null;
+    const img = bitmap || await new Promise((done, fail) => { const i = new Image(); i.onload = () => done(i); i.onerror = fail; i.src = URL.createObjectURL(file); });
+    const w = img.width || img.naturalWidth, h = img.height || img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
+    const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise((done) => c.toBlob(done, "image/jpeg", 0.82));
+    return blob || file;
+  } catch { return file; }
+}
 $("photo").addEventListener("change", async () => {
   const file = $("photo").files[0], t = guide?.next; if (!file || !t) return;
   const box = $("result"); box.hidden = false; box.dataset.ok = ""; box.textContent = "Checking the photo…";
   try {
-    const g = await api(`${path}/guide/${encodeURIComponent(t.id)}/photo`, { method: "POST", body: file, type: file.type || "image/jpeg" });
+    const small = await shrink(file);
+    const g = await api(`${path}/guide/${encodeURIComponent(t.id)}/photo`, { method: "POST", body: small, type: small.type || "image/jpeg" });
     box.dataset.ok = g.result.done ? "1" : "0"; box.textContent = g.result.done ? "Photo accepted. That step is done." : `Please take it again: ${g.result.problems.join(", ")}.`;
     show(g); if (g.result.done) speak();
   } catch (e) { box.dataset.ok = "0"; box.textContent = e.message; }
@@ -87,7 +128,7 @@ $("photo").addEventListener("change", async () => {
 $("speak").addEventListener("click", speak);
 
 // ---- live camera: a frame every second or so says which room and which landmarks are in view ----
-let stream = null, looking = false, lastSaid = "", lookTimer = 0;
+let stream = null, looking = false, lastSaid = "", lookTimer = 0, lookMs = 0;
 const frame = (width = 512, quality = 0.6) => new Promise((done) => {
   const v = $("video"); if (!v.videoWidth) return done(null);
   const c = document.createElement("canvas"); c.width = width; c.height = Math.round(width * v.videoHeight / v.videoWidth);
@@ -100,9 +141,10 @@ async function look() {
     try {
       const blob = await frame();
       if (blob) {
-        const g = await api(`${path}/see${heading != null ? `?heading=${Math.round(heading)}` : ""}`, { method: "POST", body: blob, type: "image/jpeg" });
-        const s = g.seen;
+        const t0 = performance.now(), g = await api(`${path}/see${heading != null ? `?heading=${Math.round(heading)}` : ""}`, { method: "POST", body: blob, type: "image/jpeg" });
+        const s = g.seen; lookMs = Math.round(performance.now() - t0);
         $("seen").textContent = s.match ? `This is the tagged spot: ${s.match.name}.` : s.visible.length ? `I see: ${s.visible.map((v) => v.name).join(", ")}.` : s.room ? `This looks like the ${g.outline.rooms.find((r) => r.id === s.room)?.name.toLowerCase()}.` : "I cannot tell yet. Point the camera into the room.";
+        $("seen").textContent += ` (${lookMs} ms)`;
         if (s.moved) position = g.position;
         show(g);
         if (g.say !== lastSaid) { lastSaid = g.say; speak(); }   // speaks only when the instruction changes
@@ -110,20 +152,30 @@ async function look() {
     } catch (e) { $("seen").textContent = e.message; }
     looking = false;
   }
-  lookTimer = setTimeout(look, 1200);
+  lookTimer = setTimeout(look, 700);
 }
+let wake = null;
+const stopCamera = () => { stream?.getTracks().forEach((t) => t.stop()); stream = null; clearTimeout(lookTimer); $("video").hidden = true; $("tagForm").hidden = true; $("live").dataset.on = ""; $("live").textContent = "Live camera"; wake?.release?.().catch(() => {}); wake = null; };
 $("live").addEventListener("click", async () => {
-  if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; clearTimeout(lookTimer); $("video").hidden = true; $("tagForm").hidden = true; $("live").dataset.on = ""; $("live").textContent = "Live camera"; return; }
-  if (!navigator.mediaDevices?.getUserMedia) { $("seen").textContent = "This browser gives no camera to web pages. Open the page over https."; return; }
+  if (stream) return stopCamera();
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) { $("seen").textContent = "This browser gives no camera to this page. Open the https link in Safari or Chrome itself, not inside another app."; return; }
+  const motion = askMotion();   // started inside the tap, see above
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } }, audio: false });
-    const v = $("video"); v.srcObject = stream; v.hidden = false; await v.play();
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }); }
+    catch (e) { if (e.name !== "OverconstrainedError" && e.name !== "NotFoundError") throw e; stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
+    const v = $("video"); v.setAttribute("playsinline", ""); v.setAttribute("autoplay", ""); v.muted = true; v.srcObject = stream; v.hidden = false;
+    await v.play().catch(() => {});
     $("tagForm").hidden = false; $("live").dataset.on = "1"; $("live").textContent = "Stop camera"; lastSaid = $("now").textContent;
-    // the compass and steps help between two looks; iPhone only gives them after this tap
-    try { for (const E of [window.DeviceMotionEvent, window.DeviceOrientationEvent]) if (E && typeof E.requestPermission === "function") await E.requestPermission(); following = true; } catch { /* camera alone still works */ }
+    stream.getVideoTracks()[0]?.addEventListener("ended", stopCamera);
+    try { wake = await navigator.wakeLock?.request("screen"); } catch { /* the screen may dim, the camera still works */ }
+    motion.then((ok) => { following = ok || following; if (!ok && "DeviceMotionEvent" in window && typeof window.DeviceMotionEvent.requestPermission !== "function") following = true; });
     look();
-  } catch (e) { $("seen").textContent = "The camera was not allowed. Allow it in the browser and try again."; }
+  } catch (e) {
+    stream = null;
+    $("seen").textContent = e.name === "NotAllowedError" ? "The camera was not allowed. Allow it for this page in the browser settings and tap again." : e.name === "NotReadableError" ? "Another app is using the camera. Close it and tap again." : "No camera could be started on this device.";
+  }
 });
+document.addEventListener("visibilitychange", async () => { if (stream && document.visibilityState === "visible" && !wake) { try { wake = await navigator.wakeLock?.request("screen"); } catch { /* fine */ } } });
 $("tagForm").addEventListener("submit", async (e) => {
   e.preventDefault(); const name = $("tagName").value.trim(); if (!name) return;
   const blob = await frame(640, 0.7); if (!blob) return;
@@ -134,5 +186,5 @@ $("tagForm").addEventListener("submit", async (e) => {
 try {
   show(await api(`${path}/guide`));
   const live = new EventSource(`${path}/position/events`);
-  live.onmessage = (m) => { const d = JSON.parse(m.data); if (d.position && !following) { position = d.position; map?.setPosition(position); } if (d.say) $("now").textContent = d.say; };
+  live.onmessage = (m) => { const d = JSON.parse(m.data); if (d.position && !following) { position = d.position; map?.setPosition(position); } if (d.say) { $("now").textContent = d.say; if (guide) guide.sayLanguage = d.sayLanguage || guide.sayLanguage; } };
 } catch (e) { $("now").textContent = e.message; }

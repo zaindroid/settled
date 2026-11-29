@@ -32,7 +32,7 @@ function detail(c) {
     el("h2", { text: `${c.id}${c.situation ? " · " + c.situation : ""} · ${c.category.replace(/_/g, " ")}` }), el("h3", { text: c.title }), el("div", { class: "sub", text: `${[c.unit, c.guest].filter(Boolean).join(" · ")} · ${c.verdict}` }),
     c.conflict ? el("div", { class: "fact clash", text: `Reported as fixed. The guest says: "${c.conflict.but}"` }) : null,
     c.steps.map((s) => el("div", { class: "st", "data-s": s.state }, el("i"), el("div", null, el("span", { class: "n", text: s.text }), " ", el("span", { class: "team", text: s.team }), s.note ? el("span", { class: "note", text: s.note }) : null,
-      live && s.kind === "person" && s.state === "waiting" ? el("button", { class: "btn", type: "button", text: "Approve", onclick: async () => { render(await api(`/api/cases/${c.id}/approve`, { method: "POST", json: { step: s.id } }), new Set([c.id])); } }) : null))),
+      live && s.kind === "person" && s.state === "waiting" ? el("button", { class: "btn", type: "button", text: "Approve", onclick: async () => { render(await api(`api/cases/${c.id}/approve`, { method: "POST", json: { step: s.id } }), new Set([c.id])); } }) : null))),
     c.evidence.length ? el("div", { class: "sec" }, el("h2", { text: "Evidence" }), c.evidence.slice(0, 6).map((e) => el("div", { class: "quote" }, e.n ? el("b", { text: `Message ${e.n}: ` }) : e.source ? el("b", { text: `${e.source}: ` }) : null, e.text))) : null,
     c.facts.length ? el("div", { class: "sec" }, el("h2", { text: "What the data says" }), c.facts.slice(-6).map((f) => el("div", { class: "fact", text: f.text }))) : null,
     el("div", { class: "sec" }, el("h2", { text: "Timeline" }), c.timeline.slice(-10).map((t) => el("div", { class: "tl" }, el("b", { text: hhmm(new Date(t.at).toISOString()) }), `${t.by}: ${String(t.text).slice(0, 220)}`))),
@@ -60,11 +60,11 @@ function tick() {
 function stop() { playing = false; clearTimeout(timer); $("play").dataset.on = ""; $("play").textContent = at >= (replay?.steps.length || 0) - 1 ? "Play again" : "Continue"; }
 $("play").addEventListener("click", async () => {
   if (playing) return stop();
-  if (!replay) { $("play").textContent = "Getting the day ready…"; replay = await api("/api/replay"); }
+  if (!replay) { $("play").textContent = "Getting the day ready…"; replay = await api("api/replay"); }
   if (at >= replay.steps.length - 1) { at = -1; before = new Map(); changed(replay.start); render(replay.start); }
   if (at < 0) { before = new Map(); changed(replay.start); render(replay.start); }
   playing = true; $("play").dataset.on = "1"; $("play").textContent = "Pause"; tick();
 });
-$("restart").addEventListener("click", async () => { stop(); at = -1; before = new Map(); $("bar").style.width = "0"; $("play").textContent = "Play the day"; $("feed").replaceChildren(el("p", { class: "note", text: 'Saturday, 10:00. Press "Play the day".' })); render(await api("/api/board")); });
+$("restart").addEventListener("click", async () => { stop(); at = -1; before = new Map(); $("bar").style.width = "0"; $("play").textContent = "Play the day"; $("feed").replaceChildren(el("p", { class: "note", text: 'Saturday, 10:00. Press "Play the day".' })); render(await api("api/board")); });
 
-try { render(await api("/api/board")); } catch (e) { $("cases").replaceChildren(el("p", { class: "note", text: e.message })); }
+try { render(await api("api/board")); } catch (e) { $("cases").replaceChildren(el("p", { class: "note", text: e.message })); }
