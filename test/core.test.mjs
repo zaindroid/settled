@@ -1,4 +1,6 @@
 // The case engine on Arbio's data pack, with the stand-in reader. No network.
+import { tmpdir } from "node:os";
+import { join as joinPath } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadWorld, reservation, at, freeFlats, leaves } from "../core/world.mjs";
@@ -535,5 +537,66 @@ test("the live position stream carries the walking route, so the line moves with
     assert.equal(d.position.roomName, "Hallway");
     assert.ok(d.route.points.length >= 2, "a line from the hallway to the boiler");
     assert.match(d.say, /bathroom/i);
+  } finally { server.close(); }
+});
+
+test("the case log: every case line once, to ClickHouse when it is set, and the numbers for the desk", async () => {
+  const { createCaseLog } = await import("../core/caselog.mjs");
+  const sent = [], fetchImpl = async (url, o) => { const sql = new URL(url).searchParams.get("query"); sent.push({ sql, body: o.body, user: o.headers["x-clickhouse-user"], key: o.headers["x-clickhouse-key"] }); return { ok: true, json: async () => ({ data: [] }), text: async () => "" }; };
+  const log = createCaseLog({ clickhouseUrl: "https://ch.example:8443/", user: "u", password: "p", fetchImpl, flushMs: 1 });
+  const w = world(), cases = await openDay(w, fakeDecide), lines = cases.reduce((n, c) => n + c.timeline.length, 0);
+  assert.equal(log.sweep(cases), lines);
+  assert.equal(log.sweep(cases), 0, "nothing is logged twice");
+  cases[0].timeline.push({ at: w.now + 60000, kind: "proof photo", by: "guest", text: "photo accepted" });
+  assert.equal(log.sweep(cases), 1);
+  log.call({ pass: "triage", model: "gemini-decision-1", ms: 800, tokens: 1200 });
+  await log.flush();
+  assert.equal(sent.filter((x) => /^CREATE TABLE IF NOT EXISTS settled_/.test(x.sql)).length, 2);
+  const insert = sent.find((x) => x.sql === "INSERT INTO settled_events FORMAT JSONEachRow");
+  assert.equal(insert.user, "u"); assert.equal(insert.key, "p");
+  const row = JSON.parse(insert.body.split("\n")[0]);
+  assert.deepEqual(Object.keys(row), ["at", "case_id", "unit", "flat", "category", "kind", "by", "text"]);
+  assert.match(row.at, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}$/);
+  // without ClickHouse the same numbers come from memory
+  const local = createCaseLog({ file: joinPath(tmpdir(), `caselog-${Date.now()}.jsonl`) });
+  local.sweep(cases); const stats = await local.stats();
+  assert.equal(stats.store, "file"); assert.equal(stats.cases, cases.length); assert.equal(stats.proven >= 1, true);
+  assert.equal(Number.isFinite(stats.medianMinutesToProof), true); assert.ok(stats.byCategory.broken.cases >= 1);
+  // a ClickHouse that is down never breaks the app
+  const down = createCaseLog({ clickhouseUrl: "https://ch.example", file: joinPath(tmpdir(), `caselog-down-${Date.now()}.jsonl`), fetchImpl: async () => { throw new Error("no route"); }, flushMs: 1 });
+  const quiet = console.error; console.error = () => {};
+  try { down.sweep(cases); await down.flush(); assert.equal((await down.stats()).cases, cases.length); } finally { console.error = quiet; }
+});
+
+test("help from the web: the appliance a case names, one search with its brand, https links only, cached", async () => {
+  const { createLookup, applianceOf, helpQuery } = await import("../core/lookup.mjs");
+  const w = world(), cases = await openDay(w, fakeDecide), c = cases.find((x) => /Washing machine does not work/.test(x.title)), a = applianceOf(w, c);
+  assert.equal(a.name, "Washing machine"); assert.ok(a.brand);
+  assert.match(helpQuery(a, c), new RegExp(`^${a.brand} .*Washing machine does not start troubleshooting manual$`));
+  assert.equal(applianceOf(w, cases.find((x) => x.category === "pets")), null, "a case about no appliance asks nothing");
+  const calls = [], fetchImpl = async (url, o) => { calls.push({ url, auth: o.headers.authorization, body: JSON.parse(o.body) }); return { ok: true, json: async () => ({ results: [{ title: "Manual", url: "https://www.maker.example/manual", content: "Step  one\n two" }, { title: "Bad", url: "javascript:alert(1)" }, { title: "Plain", url: "http://old.example" }] }) }; };
+  const dir = joinPath(tmpdir(), `lookup-${Date.now()}`), lookup = createLookup({ apiKey: "tvly-test", cacheDir: dir, fetchImpl });
+  const out = await lookup.search(helpQuery(a, c));
+  assert.equal(calls[0].url, "https://api.tavily.com/search"); assert.equal(calls[0].auth, "Bearer tvly-test"); assert.equal(calls[0].body.query, helpQuery(a, c));
+  assert.deepEqual(out.results, [{ title: "Manual", url: "https://www.maker.example/manual", site: "maker.example", snippet: "Step one two" }]);
+  assert.equal((await lookup.search(helpQuery(a, c))).cached, true); assert.equal(calls.length, 1);
+  assert.deepEqual((await createLookup().search("x")).results, [], "without a key nothing is asked");
+});
+
+test("request limits: codes are tight, a full window says how long to wait, reading is never limited", async () => {
+  const { createLimiter, groupOf } = await import("../core/limit.mjs");
+  let t = 0; const limiter = createLimiter({ now: () => t });
+  for (let i = 0; i < 8; i++) assert.equal(limiter("1.1.1.1", "code", 8), 0);
+  assert.equal(limiter("1.1.1.1", "code", 8), 60); assert.equal(limiter("2.2.2.2", "code", 8), 0, "another address is not held back");
+  t = 61000; assert.equal(limiter("1.1.1.1", "code", 8), 0);
+  assert.equal(groupOf("POST", "/api/verify/check"), "code"); assert.equal(groupOf("POST", "/webhooks/whatsapp"), "webhook");
+  assert.equal(groupOf("POST", "/api/cases/S01/position"), "position"); assert.equal(groupOf("PUT", "/api/units/unt-a80ad179fd0b/worldmap"), "upload"); assert.equal(groupOf("POST", "/api/cases/S01/ask"), "write");
+  const { createApp } = await import("../server.mjs"); const http = await import("node:http");
+  const server = http.createServer(createApp({ decide: fakeDecide, perMinute: { code: 2 } })).listen(0); await new Promise((r) => server.once("listening", r));
+  const base = `http://127.0.0.1:${server.address().port}`, start = () => fetch(`${base}/api/verify/start`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  try {
+    await start(); await start(); const third = await start();
+    assert.equal(third.status, 429); assert.ok(Number(third.headers.get("retry-after")) >= 1);
+    assert.equal((await fetch(`${base}/api/health`)).status, 200);
   } finally { server.close(); }
 });

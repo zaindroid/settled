@@ -29,5 +29,15 @@ function paint() {
     el("p", { class: "s", id: "msg" })));
 }
 
-try { t = await api(`api/tickets/${token}`); paint(); }
+// the maker's help pages for the appliance, found on the web: links only, each with its site
+async function manual() {
+  try {
+    const h = await api(`api/tickets/${token}/help`);
+    if (!h.results?.length) return;
+    $("view").firstElementChild?.append(el("p", { class: "label", text: `${h.appliance.brand} ${h.appliance.model || ""} · help from the web`.replace(/\s+/g, " ") }),
+      el("div", { class: "list" }, h.results.map((r) => el("a", { class: "who", href: r.url, target: "_blank", rel: "noopener noreferrer" }, el("span", { class: "t", text: r.title }), el("span", { class: "s", text: r.site })))));
+  } catch { /* the ticket works without it */ }
+}
+
+try { t = await api(`api/tickets/${token}`); paint(); manual(); }
 catch (e) { $("view").replaceChildren(el("p", { class: "empty", text: e.message })); }

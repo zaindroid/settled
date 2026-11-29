@@ -78,15 +78,39 @@ the list of what the system actually did.
 | `core/decide.mjs` | Client for the Gemini decision model, with a disk cache |
 | `server.mjs` | Every route, see `docs/api.md` |
 
-## Outside services
+## Partner technologies
 
-| Service | Used for |
-|---|---|
-| Gemini `gemini-decision-1` | Reading chats, finding the message behind each answer, "If" conditions, the live camera, proof photos |
-| Gemini `gemini-4-neon` | Rewriting a reply into the guest's language; code checks the facts |
-| Gradium | A spoken guest message to text; the guide's instruction as speech |
-| Vonage Messages API | WhatsApp in (`/webhooks/whatsapp`) and the answer back |
-| F13 vector model | Tracing a plan photo into rooms |
+| Technology | What it does here | Where |
+|---|---|---|
+| Google DeepMind: Gemini `gemini-decision-1` | Reads chats, finds the message behind each answer, judges "If" conditions, the live camera look, proof photos, the voice agent's intent | `core/decide.mjs`, `core/triage.mjs`, `core/see.mjs`, `core/guide.mjs` |
+| Google DeepMind: Gemini `gemini-4-neon` | Rewrites a reply into the guest's language; code checks the facts | `core/generate.mjs`, `core/write.mjs` |
+| Gradium | A spoken guest message to text; the guide's turn-by-turn instruction as speech | `core/listen.mjs`, `core/speak.mjs` |
+| Vonage Messages API | WhatsApp in (`/webhooks/whatsapp`) and the answer back; tickets to the people the owner set up | `core/whatsapp.mjs`, `core/tickets.mjs` |
+| Vonage Verify and SMS | The code before door instructions and before the owner's portal; text-message tickets | `core/vonage.mjs` |
+| ClickHouse | The case log: every case event and model call; the desk's numbers (`GET /api/stats`: cases, proof, minutes to proof) | `core/caselog.mjs` |
+| Tavily | Finds the maker's manual or help page for the broken appliance and puts the links on the helper's ticket (`GET /api/tickets/<token>/help`, `GET /api/cases/<id>/help`) | `core/lookup.mjs` |
+| Aikido | Scans this repository (code, secrets, dependencies); see Security | |
+| F13 vector model (track partner) | Traces a plan photo into rooms | `core/vector.mjs`, `twin/plan.mjs` |
+
+Each one is switched on by its key in `.env`. Without a key that part steps aside and the rest works:
+no ClickHouse means the log goes to `out/caselog.jsonl`, no Tavily means no manual links.
+
+## Security
+
+- No packages are installed: the app is Node's standard library plus the files here, so there is no
+  dependency to go out of date.
+- Keys live only in `.env`, which is never committed. Nothing in the history holds one.
+- The server listens on `127.0.0.1` unless `HOST` says otherwise.
+- Owners sign in with a code to their phone; door instructions open only after a code to the guest's phone.
+  Codes are tried at most five times and live five minutes. The session cookie is signed, `HttpOnly` and
+  `SameSite=Lax`.
+- Every writing request is limited per address (8 a minute for codes and sign-in); request bodies have size
+  limits; uploads are checked by their first bytes, not by their name.
+- Webhooks are taken only when Vonage signed them or they carry the shared secret.
+- Pages are built with DOM calls and `textContent`, never `innerHTML`; the Content-Security-Policy allows no
+  inline scripts. Links from the web search are `https` only and open with `noopener noreferrer`.
+- File paths are never built from free text: unit ids must match their pattern and static files must stay
+  inside `public/`.
 
 Every model answer is kept in `.cache/`, so a replay that ran once is instant the next time.
 

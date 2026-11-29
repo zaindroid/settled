@@ -40,12 +40,15 @@ import { nodeVectoriser } from "./core/vector.mjs";
 import { svgPolygons, findRooms, planFigure } from "./twin/plan.mjs";
 import { buildTwin } from "./twin/build-twin.mjs";
 import { walled } from "./twin/walls.mjs";
+import { createLimiter, groupOf, LIMITS_PER_MINUTE } from "./core/limit.mjs";
+import { createCaseLog } from "./core/caselog.mjs";
+import { createLookup, applianceOf, helpQuery } from "./core/lookup.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ttf": "font/ttf", ".webmanifest": "application/manifest+json", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 const SECURITY = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "content-security-policy": "default-src 'self'; style-src 'self'; script-src 'self'; media-src 'self' blob: data:; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'" };
 
-export function createApp({ decide, write = null, listen = null, speak = null, whatsapp = null, sms = createSms(), verify = createVerify(),  signatureSecret = "", webhookSecret = "", whatsappGuest = "", vectorise = null, publicUrl = "", sessionSecret = randomBytes(32).toString("hex"), dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places"), outDir = join(ROOT, "out"), unitsFile = join(ROOT, "data", "units.json") }) {
+export function createApp({ decide, write = null, listen = null, speak = null, whatsapp = null, sms = createSms(), verify = createVerify(), caselog = null, lookup = createLookup(), trustProxy = false, perMinute = {},  signatureSecret = "", webhookSecret = "", whatsappGuest = "", vectorise = null, publicUrl = "", sessionSecret = randomBytes(32).toString("hex"), dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places"), outDir = join(ROOT, "out"), unitsFile = join(ROOT, "data", "units.json") }) {
   let live = null, replays = new Map(), guideState = {};
   const addedUnits = createUnits(unitsFile), worldNow = () => loadWorld(dataDir, addedUnits.all()), sessions = createSessions(sessionSecret);
   // Who may see what. An owner: only the homes they own (and the demo stay of such a home). A guest: only their
@@ -180,10 +183,22 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
     return out ? { say: out, sayLanguage: lang, saySource: text } : { say: text, sayLanguage: "en" };
   }
 
+  const limiter = createLimiter();
+  // the address a request comes from. Behind a tunnel or proxy that is the first entry of X-Forwarded-For,
+  // which is only believed when the server was told it sits behind one (TRUST_PROXY=1).
+  const ipOf = (req) => (trustProxy && String(req.headers["x-forwarded-for"] || "").split(",")[0].trim()) || req.socket.remoteAddress || "unknown";
+  // everything new on the live cases goes to the case log once the answer is out
+  const logCases = () => { if (caselog && live) live.then(({ cases }) => caselog.sweep(cases)).catch(() => {}); };
+
   return async function app(req, res) {
     try {
       const url = new URL(req.url, "http://localhost");
       if (url.pathname === "/api/health") return send(res, 200, { ok: true });
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        const group = groupOf(req.method, url.pathname), wait = limiter(ipOf(req), group, { ...LIMITS_PER_MINUTE, ...perMinute }[group]);
+        if (wait) { req.resume(); res.writeHead(429, { ...SECURITY, "content-type": "application/json", "cache-control": "no-store", "retry-after": String(wait) }); return res.end(JSON.stringify({ error: "Too many requests. Please wait a moment and try again." })); }
+        res.on("finish", logCases);
+      }
       const me = sessions.read(req.headers.cookie);
       if (url.pathname === "/api/signin" && req.method === "POST") {
         live ||= start(); const { w } = await live, data = await body(req);
@@ -201,6 +216,25 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         if (me.role === "owner") return send(res, 200, { role: "owner", id: me.id, name: me.id });
         const stays = staysOf(w, me.id);
         return send(res, 200, { role: "guest", id: me.id, name: stays[0] ? guestName(stays[0]) : "", stays: stays.map((r) => ({ id: r.resourceId, flat: w.units.find((u) => u.resourceId === r.unitResourceId)?.name || "", from: r.arrivalDate, to: r.departureDate, now: inStay(w, r) })) });
+      }
+      // the numbers of the case log: what happened on the cases and how long proof took
+      if (url.pathname === "/api/stats" && req.method === "GET") {
+        if (me) return deny(res);   // the desk's view, not an owner's or a guest's
+        if (!caselog) return send(res, 200, { store: "none" });
+        live ||= start(); const { cases } = await live; caselog.sweep(cases);
+        return send(res, 200, await caselog.stats());
+      }
+      // the maker's help pages for the appliance a case is about, found on the web
+      const hp = url.pathname.match(/^\/api\/cases\/(C\d{2,3}|S\d{2}|F\d{2,4})\/help$/);
+      if (hp && req.method === "GET") {
+        live ||= start(); const { w, cases } = await live, c = caseOf(cases, hp[1]);
+        if (!c) return send(res, 404, { error: "Unknown case." });
+        if (!caseFor(me, w, c)) return deny(res);
+        const appliance = applianceOf(w, c);
+        if (!appliance) return send(res, 200, { appliance: null, results: [] });
+        if (!lookup.ready) return send(res, 200, { appliance, ready: false, results: [] });
+        try { const found = await lookup.search(helpQuery(appliance, c)); return send(res, 200, { appliance, ready: true, query: found.query, results: found.results, source: "web search (Tavily), not from the flat's own notes" }); }
+        catch (e) { console.error(e.message); return send(res, 200, { appliance, ready: true, results: [], error: "The web search did not answer." }); }
       }
       if (url.pathname === "/api/board" && req.method === "GET") { live ||= start(); const { w, cases } = await live; return send(res, 200, board(w, cases)); }
       if (url.pathname === "/api/reset" && req.method === "POST") { live = start(); guideState = {}; const { w, cases } = await live; return send(res, 200, board(w, cases)); }
@@ -269,6 +303,13 @@ It opens the way in to ${w.units.find((u) => u.resourceId === r.unitResourceId)?
         if (!pass) return send(res, 403, { error: "That code is not right. Try again or ask for a new one." });
         if (subject?.startsWith("owner:")) res.setHeader("set-cookie", sessions.cookie({ role: "owner", id: subject.slice(6) }));   // the owner's portal opens only after the code
         return send(res, 200, { pass, ...(subject?.startsWith("owner:") ? { owner: subject.slice(6) } : {}) });
+      }
+      const th = url.pathname.match(/^\/api\/tickets\/([a-f0-9]{24})\/help$/);   // the manual for the appliance, for the person who goes there
+      if (th && req.method === "GET") {
+        live ||= start(); const { w, cases } = await live, t = w.tickets.find((x) => x.token === th[1]), c = t && caseOfTicket(cases, t), appliance = c ? applianceOf(w, c) : null;
+        if (!t) return send(res, 404, { error: "Unknown ticket." });
+        if (!appliance || !lookup.ready) return send(res, 200, { appliance, results: [] });
+        try { return send(res, 200, { appliance, results: (await lookup.search(helpQuery(appliance, c))).results }); } catch (e) { console.error(e.message); return send(res, 200, { appliance, results: [] }); }
       }
       const tk = url.pathname.match(/^\/api\/tickets\/([a-f0-9]{24})(?:\/(done|reject)|\/photo\/(\d{1,2}))?$/);
       if (tk) { // the ticket page of the responsible person: the token in the link is the key, nothing else is needed
@@ -557,7 +598,9 @@ It opens the way in to ${w.units.find((u) => u.resourceId === r.unitResourceId)?
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const fake = process.argv.includes("--fake");
-  const decide = fake ? (await import("./test/fake.mjs")).fakeDecide : createDecider({ apiKey: process.env.GEMINI_API_KEY }).decide;
+  const caselog = createCaseLog({ clickhouseUrl: fake ? "" : process.env.CLICKHOUSE_URL || "", user: process.env.CLICKHOUSE_USER || "default", password: process.env.CLICKHOUSE_PASSWORD || "" });
+  const lookup = createLookup({ apiKey: fake ? "" : process.env.TAVILY_API_KEY || "" });
+  const decide = fake ? (await import("./test/fake.mjs")).fakeDecide : createDecider({ apiKey: process.env.GEMINI_API_KEY, onCall: (row) => caselog.call(row) }).decide;
   const port = Number(process.env.PORT) || 8788, host = process.env.HOST || "127.0.0.1";
   process.on("unhandledRejection", (e) => console.error("Background job failed:", e?.message || e));
   const write = fake ? null : createWriter({ generate: createGenerator({ apiKey: process.env.GEMINI_API_KEY }).generate });
@@ -569,5 +612,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     whatsapp[k] = async (to, ...rest) => { const out = await plain(to, ...rest); if (out?.sent) fetch(`${env.GATEWAY_URL.replace(/\/$/, "")}/claim`, { method: "POST", headers: { "content-type": "application/json", "x-gateway-secret": env.GATEWAY_SECRET }, body: JSON.stringify({ app: "settled", phone: to, id: out.id || null }), signal: AbortSignal.timeout(5000) }).catch(() => {}); return out; };
   }
   const sms = createSms({ apiKey: fake ? "" : env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_SMS_FROM || "Settled" }), verify = createVerify({ apiKey: fake ? "" : env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET });
-  createServer(createApp({ decide, write, ...voice, whatsapp, sms, verify, publicUrl: env.PUBLIC_URL || "", vectorise: env.F13_BASE_URL && env.F13_API_KEY && !fake ? nodeVectoriser(env).vectorise : null, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "", whatsappGuest: env.WHATSAPP_GUEST || "" })).listen(port, host, () => console.log(`Settled is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { caselog.flush().finally(() => process.exit(0)); });
+  createServer(createApp({ decide, write, ...voice, whatsapp, sms, verify, caselog, lookup, trustProxy: process.env.TRUST_PROXY === "1", publicUrl: env.PUBLIC_URL || "", vectorise: env.F13_BASE_URL && env.F13_API_KEY && !fake ? nodeVectoriser(env).vectorise : null, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "", whatsappGuest: env.WHATSAPP_GUEST || "" })).listen(port, host, () => console.log(`Settled is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
 }
