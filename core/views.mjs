@@ -5,16 +5,21 @@
 // Pure functions over the world and the cases. Nothing here decides anything.
 import { unit, reservation, guestName, bookingsOf, inStay, arrives, leaves, conversationOf, lines, alive, hhmm, day, act, namesFlat } from "./world.mjs";
 import { party } from "./playbook.mjs";
+import { guestKey } from "./session.mjs";
+
+/** Every stay of one guest, newest first: the only stays that guest ever sees. */
+export const staysOf = (w, key) => w.reservations.filter((r) => alive(r) && guestKey(r) === key).sort((a, b) => inStay(w, b) - inStay(w, a) || arrives(a) - arrives(b));
 import { guideFor } from "./guide.mjs";
 import { work } from "./cases.mjs";
 
-const ownerOf = (w, u) => u.owner || (w.people.find((p) => p.type === "Owner" && namesFlat(p.description, u)) || {}).name || null;
+export const ownerOf = (w, u) => u.owner || (w.people.find((p) => p.type === "Owner" && namesFlat(p.description, u)) || {}).name || null;
 const short = (c) => ({ id: c.id, title: c.title, urgency: c.urgency, status: c.status, verdict: c.verdict, unit: c.unitName });
 
 /** Everyone who can open the app, for the sign-in screen. */
 export function people(w) {
-  const guests = w.reservations.filter((r) => alive(r) && leaves(r) > w.now - 36 * 3600e3 && arrives(r) < w.now + 6 * 864e5 && conversationOf(w, r.resourceId))
-    .sort((a, b) => inStay(w, b) - inStay(w, a) || arrives(a) - arrives(b)).map((r) => ({ id: r.resourceId, name: guestName(r), flat: unit(w, r.unitResourceId).name, when: inStay(w, r) ? "staying now" : arrives(r) > w.now ? `arrives ${r.arrivalDate}` : "left" }));
+  const seen = new Set(), guests = w.reservations.filter((r) => alive(r) && leaves(r) > w.now - 36 * 3600e3 && arrives(r) < w.now + 6 * 864e5 && conversationOf(w, r.resourceId))
+    .sort((a, b) => inStay(w, b) - inStay(w, a) || arrives(a) - arrives(b)).filter((r) => { const k = guestKey(r); if (seen.has(k)) return false; seen.add(k); return true; })
+    .map((r) => ({ id: r.resourceId, name: guestName(r), flat: unit(w, r.unitResourceId).name, when: inStay(w, r) ? "staying now" : arrives(r) > w.now ? `arrives ${r.arrivalDate}` : "left" }));
   const owners = w.people.filter((p) => p.type === "Owner").map((p) => ({ name: p.name, flats: w.units.filter((u) => ownerOf(w, u) === p.name).map((u) => u.name) }));
   const field = w.people.filter((p) => ["Cleaner", "Technician"].includes(p.type) || /Field Ops/.test(p.description || "")).map((p) => ({ name: p.name, role: p.type === "Employee" ? "Field Ops" : p.type, about: p.description }));
   return { guests, owners, field };

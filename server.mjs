@@ -11,7 +11,7 @@
 //   POST /api/cases/<id>/see?heading=           one frame of the live camera: where is the phone on the plan?
 //   POST /api/cases/<id>/tag?name=&note=        tag the spot you are at with a name and a reference frame
 import { createServer } from "node:http";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,11 +26,12 @@ import { createWriter } from "./core/write.mjs";
 import { guideFor, direction, placeAt, roomSaid, checkPhoto } from "./core/guide.mjs";
 import { createPositions } from "./core/position.mjs";
 import { createSms, createVerify, createPasses } from "./core/vonage.mjs";
-import { people, guestView, ownerView, ownerAnswers, fieldView } from "./core/views.mjs";
+import { people, guestView, ownerView, ownerAnswers, fieldView, ownerOf, staysOf } from "./core/views.mjs";
 import { see, createLandmarks, createSteadier } from "./core/see.mjs";
 import { createPlans, roomsOf, schematic } from "./core/place.mjs";
 import { createHomes, spotMarks, spotsSaid, ticketText, ROLES, SUGGESTED } from "./core/home.mjs";
 import { createUnits } from "./core/units.mjs";
+import { createSessions, guestKey } from "./core/session.mjs";
 import { FIXES, fixesFor, fixSaid, fixSteps, fixReport } from "./core/fixes.mjs";
 import { outlineOf } from "./core/position.mjs";
 import { scanFigure, SCAN_MAX } from "./core/scan.mjs";
@@ -43,9 +44,16 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ttf": "font/ttf", ".webmanifest": "application/manifest+json" };
 const SECURITY = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "content-security-policy": "default-src 'self'; style-src 'self'; script-src 'self'; media-src 'self' blob: data:; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'" };
 
-export function createApp({ decide, write = null, listen = null, speak = null, whatsapp = null, sms = createSms(), verify = createVerify(),  signatureSecret = "", webhookSecret = "", whatsappGuest = "", vectorise = null, dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places"), outDir = join(ROOT, "out"), unitsFile = join(ROOT, "data", "units.json") }) {
+export function createApp({ decide, write = null, listen = null, speak = null, whatsapp = null, sms = createSms(), verify = createVerify(),  signatureSecret = "", webhookSecret = "", whatsappGuest = "", vectorise = null, sessionSecret = randomBytes(32).toString("hex"), dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places"), outDir = join(ROOT, "out"), unitsFile = join(ROOT, "data", "units.json") }) {
   let live = null, replays = new Map(), guideState = {};
-  const addedUnits = createUnits(unitsFile), worldNow = () => loadWorld(dataDir, addedUnits.all());
+  const addedUnits = createUnits(unitsFile), worldNow = () => loadWorld(dataDir, addedUnits.all()), sessions = createSessions(sessionSecret);
+  // Who may see what. An owner: only the homes they own (and the demo stay of such a home). A guest: only their
+  // own stays. Nobody signed in is the team desk, as before.
+  const ownsUnit = (me, w, u) => !me || (me.role === "owner" && ownerOf(w, u) === me.id);
+  const ownStay = (me, w, r) => !me || (me.role === "guest" ? guestKey(r) === me.id : ownsUnit(me, w, w.units.find((u) => u.resourceId === r.unitResourceId)));
+  const staysIn = (me, w, u) => !me || ownsUnit(me, w, u) || (me.role === "guest" && w.reservations.some((r) => r.unitResourceId === u.resourceId && guestKey(r) === me.id));
+  const caseFor = (me, w, c) => !me || (me.role === "owner" ? ownsUnit(me, w, w.units.find((u) => u.resourceId === c.unit)) : (c.reservations || []).some((id) => { const r = reservation(w, id); return r && guestKey(r) === me.id; }));
+  const deny = (res) => send(res, 403, { error: "That is not one of your homes or stays." });
   const positions = createPositions(), landmarks = createLandmarks(placesDir), steady = createSteadier(), plans = createPlans(placesDir), homes = createHomes(placesDir), finds = new Map();
   const raw = (req, limit) => new Promise((done, fail) => { const chunks = []; let size = 0; req.on("data", (c) => { size += c.length; if (size > limit) { fail(Object.assign(new Error("too large"), { status: 413 })); req.destroy(); } else chunks.push(c); }); req.on("end", () => done(Buffer.concat(chunks))); req.on("error", fail); });
   const sniff = (b) => (b.length > 12 && b[0] === 0xff && b[1] === 0xd8 ? "image/jpeg" : b.length > 12 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? "image/png" : b.length > 12 && b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP" ? "image/webp" : null);
@@ -118,18 +126,41 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
     try {
       const url = new URL(req.url, "http://localhost");
       if (url.pathname === "/api/health") return send(res, 200, { ok: true });
+      const me = sessions.read(req.headers.cookie);
+      if (url.pathname === "/api/signin" && req.method === "POST") {
+        live ||= start(); const { w } = await live, data = await body(req);
+        let who = null;
+        if (data.role === "owner" && people(w).owners.some((o) => o.name === data.id)) who = { role: "owner", id: String(data.id) };
+        if (data.role === "guest") { const r = reservation(w, String(data.id || "")); if (r) who = { role: "guest", id: guestKey(r) }; }
+        if (!who) return send(res, 404, { error: "Nobody is known by that." });
+        res.setHeader("set-cookie", sessions.cookie(who));
+        return send(res, 200, { ...who, go: who.role === "owner" ? "owner.html" : `guest.html?r=${encodeURIComponent(data.id)}` });
+      }
+      if (url.pathname === "/api/signout" && req.method === "POST") { res.setHeader("set-cookie", sessions.clear()); return send(res, 200, { ok: true }); }
+      if (url.pathname === "/api/session" && req.method === "GET") {
+        if (!me) return send(res, 200, { role: null });
+        live ||= start(); const { w } = await live;
+        if (me.role === "owner") return send(res, 200, { role: "owner", id: me.id, name: me.id });
+        const stays = staysOf(w, me.id);
+        return send(res, 200, { role: "guest", id: me.id, name: stays[0] ? guestName(stays[0]) : "", stays: stays.map((r) => ({ id: r.resourceId, flat: w.units.find((u) => u.resourceId === r.unitResourceId)?.name || "", from: r.arrivalDate, to: r.departureDate, now: inStay(w, r) })) });
+      }
       if (url.pathname === "/api/board" && req.method === "GET") { live ||= start(); const { w, cases } = await live; return send(res, 200, board(w, cases)); }
       if (url.pathname === "/api/reset" && req.method === "POST") { live = start(); guideState = {}; const { w, cases } = await live; return send(res, 200, board(w, cases)); }
       if (url.pathname === "/api/units" && req.method === "POST") { // a home someone adds in the app, with a demo stay if they want one
         const data = await body(req, 16384), probe = worldNow();
+        if (me?.role === "guest") return send(res, 403, { error: "Sign in as an owner to list a property." });
+        if (me?.role === "owner") data.owner = me.id;
+        else if (!String(data.owner || "").trim()) return send(res, 400, { error: "Give your name as the owner." });
         let made;
         try { made = addedUnits.add(data, probe.now); } catch (e) { return send(res, e.status || 400, { error: e.message }); }
         live = start(); guideState = {}; replays = new Map();
         const setup = `setup.html?unit=${encodeURIComponent(made.unit.resourceId)}&owner=${encodeURIComponent(made.unit.owner)}${made.reservation ? `&guest=${encodeURIComponent(made.reservation.resourceId)}` : ""}`;
+        if (!me) res.setHeader("set-cookie", sessions.cookie({ role: "owner", id: made.unit.owner }));   // whoever lists it owns it, and is now signed in as that owner
         return send(res, 201, { unit: made.unit.resourceId, owner: made.unit.owner, flat: made.unit.profile.name, setup, guest: made.reservation?.resourceId || null });
       }
       const drop = url.pathname.match(/^\/api\/units\/(unt-[a-f0-9]{6,20})$/);
       if (drop && req.method === "DELETE") { // only a home added here; nothing from the demo pack
+        { live ||= start(); const { w } = await live, u = w.units.find((x) => x.resourceId === drop[1]); if (u && !ownsUnit(me, w, u)) return deny(res); }
         const removed = addedUnits.remove(drop[1]);
         if (!removed) return send(res, 404, { error: "Only a home added in the app can be removed here." });
         rmSync(join(placesDir, removed.resourceId), { recursive: true, force: true });
@@ -172,21 +203,29 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
       if (url.pathname === "/api/people" && req.method === "GET") { live ||= start(); const { w } = await live; return send(res, 200, people(w)); }
       if (url.pathname.startsWith("/api/me/")) {
         live ||= start(); const { w, cases } = await live, q = url.searchParams, who = url.pathname.slice(8);
-        if (who === "owner/answer" && req.method === "POST") { const data = await body(req), from = w.log.length, ok = ownerAnswers(w, cases, String(data.owner || ""), { case: String(data.case || ""), step: String(data.step || ""), yes: data.yes === true, note: String(data.note || "") }); await after(w, cases, from); return ok ? send(res, 200, ownerView(w, cases, String(data.owner))) : send(res, 404, { error: "Nothing is waiting for that answer." }); }
+        const ownerName = me?.role === "owner" ? me.id : me ? null : (q.get("name") || "");
+        if (who.startsWith("owner") && ownerName === null) return deny(res);
+        if (who === "owner/answer" && req.method === "POST") { const data = await body(req), from = w.log.length; data.owner = ownerName || data.owner; const ok = ownerAnswers(w, cases, String(data.owner || ""), { case: String(data.case || ""), step: String(data.step || ""), yes: data.yes === true, note: String(data.note || "") }); await after(w, cases, from); return ok ? send(res, 200, ownerView(w, cases, String(data.owner))) : send(res, 404, { error: "Nothing is waiting for that answer." }); }
         if (req.method !== "GET") return send(res, 405, { error: "This method is not supported here." });
-        if (who === "guest") { const view = guestView(w, cases, q.get("r") || ""); if (!view) return send(res, 404, { error: "Nobody is known by that." }); if (!passes.allowed(req.headers["x-settled-pass"], `guest:${view.reservation}`)) { view.locked = true; view.wayIn = []; } for (const p of view.problems) p.notified = w.tickets.filter((t) => t.caseId === p.id).map(({ to, role, via, at }) => ({ to, role: ROLES[role], via, at })); return send(res, 200, view); }
-        const view = who === "guest" ? null : who === "owner" ? ownerView(w, cases, q.get("name") || "") : who === "field" ? fieldView(w, cases, q.get("name") || "") : null;
+        if (who === "guest") {
+          const mine = me?.role === "guest" ? staysOf(w, me.id) : [], rid = q.get("r") || mine[0]?.resourceId || "", r = reservation(w, rid);
+          if (r && !ownStay(me, w, r)) return deny(res);
+          const view = guestView(w, cases, rid);
+          if (view) view.stays = mine.map((x) => ({ id: x.resourceId, flat: w.units.find((u) => u.resourceId === x.unitResourceId)?.name || "", now: inStay(w, x), from: x.arrivalDate, to: x.departureDate })); if (!view) return send(res, 404, { error: "Nobody is known by that." }); if (!passes.allowed(req.headers["x-settled-pass"], `guest:${view.reservation}`)) { view.locked = true; view.wayIn = []; } for (const p of view.problems) p.notified = w.tickets.filter((t) => t.caseId === p.id).map(({ to, role, via, at }) => ({ to, role: ROLES[role], via, at })); return send(res, 200, view); }
+        const view = who === "guest" ? null : who === "owner" ? ownerView(w, cases, ownerName) : who === "field" ? fieldView(w, cases, q.get("name") || "") : null;
         return view ? send(res, 200, view) : send(res, 404, { error: "Nobody is known by that." });
       }
       if (url.pathname === "/api/guest/message" && req.method === "POST") {
         live ||= start(); const { w, cases } = await live, data = await body(req), r = bookingOf(w, cases, data), text = String(data.text || "").trim();
         if (!r) return send(res, 404, { error: "No booking found for that guest." });
+        if (!ownStay(me, w, r)) return deny(res);
         if (!text) return send(res, 400, { error: "The message is empty." });
         return send(res, 200, await guestSays(r, text, "typed"));
       }
       if (url.pathname === "/api/guest/voice" && req.method === "POST") { // a spoken message: WAV or Ogg Opus in the body
         live ||= start(); const { w, cases } = await live, r = bookingOf(w, cases, Object.fromEntries(url.searchParams));
         if (!r) return send(res, 404, { error: "No booking found for that guest." });
+        if (!ownStay(me, w, r)) return deny(res);
         if (!listen) return send(res, 503, { error: "Speech to text is not set up on this server." });
         const buf = await raw(req, 6 * 1024 * 1024), mime = sniffAudio(buf);
         if (!mime) return send(res, 415, { error: "Please send the recording as WAV or Ogg Opus." });
@@ -212,6 +251,8 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
       if (hk) {
         live ||= start(); const { w, cases } = await live, u = w.units.find((x) => x.resourceId === hk[1]);
         if (!u) return send(res, 404, { error: "Unknown flat." });
+        const guestSide = (hk[2] === "home" && req.method === "GET" && url.searchParams.get("for") === "guest") || ["twin", "fix", "find"].includes(hk[2]);
+        if (!(guestSide ? staysIn(me, w, u) : ownsUnit(me, w, u))) return deny(res);
         const figure = () => plans.get(u.resourceId)?.figure || null, kit = () => homes.get(w, u.resourceId);
         const demo = w.reservations.find((r) => r.unitResourceId === u.resourceId && r.added);
         const home = () => ({ unit: u.resourceId, flat: u.name, city: u.city, added: !!u.added, owner: u.owner || null, demo: demo ? { id: demo.resourceId, guest: guestName(demo) } : null, plan: plans.get(u.resourceId)?.source || "schematic", outline: outlineOf(figure() || schematic(u)), kit: kit(), marks: [...landmarks.list(u.resourceId).map(({ id, name, room, x, y, note }) => ({ id, name, room, x, y, note, tagged: true })), ...spotMarks(w, u.resourceId, kit(), figure())], roles: ROLES, suggested: SUGGESTED, tickets: w.tickets.filter((t) => t.unit === u.resourceId) });
@@ -232,6 +273,7 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         }
         if (hk[2] === "fix" && req.method === "POST") { // "fix it with me": walk to the spot, then one spoken step at a time
           const data = await body(req), f = FIXES[data.fix], have = f && fixesFor(kit()).find((x) => x.id === data.fix), r = data.reservation ? reservation(w, String(data.reservation)) : null;
+          if (r && !ownStay(me, w, r)) return deny(res);
           if (!have) return send(res, 404, { error: "This flat has no spot set up for that." });
           const id = `F${String(finds.size + 1).padStart(2, "0")}`;
           finds.set(id, { id, category: "fix", topic: "fix", fixId: data.fix, spotId: have.spot.id, fixSteps: fixSteps(w, u.resourceId, data.fix, have.spot), unit: u.resourceId, unitName: u.name, reservation: r?.resourceId || null, reservations: r ? [r.resourceId] : [], guest: r ? guestName(r) : null, language: r ? (w.languages?.[r.resourceId] || r.guest?.preferredLanguage || "en") : "en", title: `Fix: ${f.title}`, quote: "", status: "open", steps: [], facts: [], evidence: [], timeline: [], flags: {}, vars: {} });
@@ -239,6 +281,7 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         }
         if (hk[2] === "find" && req.method === "POST") { // a guide to one spot of the flat, or a walk through it to tag spots with the camera
           const data = await body(req), spot = data.spot ? kit().spots.find((x) => x.id === data.spot) || landmarks.list(u.resourceId).find((x) => x.id === data.spot) : null, r = data.reservation ? reservation(w, String(data.reservation)) : null;
+          if (r && !ownStay(me, w, r)) return deny(res);
           if (data.spot && !spot) return send(res, 404, { error: "That spot is not in this flat." });
           const id = `F${String(finds.size + 1).padStart(2, "0")}`;
           finds.set(id, { id, category: "find", topic: "find", spotId: spot?.id || null, unit: u.resourceId, unitName: u.name, reservation: r?.resourceId || null, reservations: r ? [r.resourceId] : [], guest: r ? guestName(r) : null, language: r ? (w.languages?.[r.resourceId] || r.guest?.preferredLanguage || "en") : "en", title: spot ? `Find: ${spot.name}` : `Walk ${u.name}`, quote: "", status: "open", steps: [], facts: [], evidence: [], timeline: [], flags: {}, vars: {} });
@@ -257,6 +300,7 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
       if (pl) {
         live ||= start(); const { w } = await live, u = w.units.find((x) => x.resourceId === pl[1]);
         if (!u) return send(res, 404, { error: "Unknown flat." });
+        if (!(req.method === "GET" ? staysIn(me, w, u) : ownsUnit(me, w, u))) return deny(res);
         const show = (plan, status = 200) => send(res, status, plan ? { has: true, unit: u.name, source: plan.source, info: plan.info || null, rooms: roomsOf(plan.figure), outline: outlineOf(plan.figure) } : { has: false, unit: u.name, source: "schematic" });
         if (pl[2] === "plan" && req.method === "GET") return show(plans.get(u.resourceId));
         if (pl[2] === "plan" && req.method === "DELETE") { plans.clear(u.resourceId); return show(null); }
@@ -296,6 +340,7 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
       if (g) {
         live ||= start(); const { w, cases } = await live, c = caseOf(cases, g[1]);
         if (!c) return send(res, 404, { error: "Unknown case." });
+        if (!caseFor(me, w, c)) return deny(res);
         const state = (guideState[c.id] ||= {}), marks = () => [...landmarks.list(c.unit), ...spotMarks(w, c.unit, homes.get(w, c.unit), plans.get(c.unit)?.figure || null)], figureOf = () => plans.get(c.unit)?.figure || null, guide = guideFor(w, c, state, marks(), figureOf()), where = () => positions.get(c.id).last;
         const view = () => { const { figure, ...rest } = guideFor(w, c, state, marks(), figureOf()); return { ...rest, plan: plans.get(c.unit)?.source || "schematic", unitId: c.unit, title: c.title, category: c.category, guest: c.guest, language: c.language, position: where(), say: direction(guideFor(w, c, state, marks(), figureOf()), where()) }; };
         const viewL = async () => { const v = view(); return { ...v, ...(await sayIn(w, c, guide, v.say)) }; };
