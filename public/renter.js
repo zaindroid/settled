@@ -50,7 +50,7 @@ function paint() {
   const open = v.problems.filter((p) => p.status !== "done"), p = open[0], settled = v.problems.filter((x) => x.status === "done");
   const tiles = [
     ["🔎", "Find", () => findSheet()],
-    v.wayIn.length ? ["🔑", "Get in", () => sheet("Getting in", ...v.wayIn.map((s, i) => el("div", { class: "step" }, el("span", { class: "n", text: String(i + 1) }), el("div", null, el("b", { text: s.name }), expandable(s.how, "s")))))] : null,
+    v.locked || v.wayIn.length ? ["🔑", "Get in", () => v.locked ? unlockSheet() : sheet("Getting in", ...v.wayIn.map((s, i) => el("div", { class: "step" }, el("span", { class: "n", text: String(i + 1) }), el("div", null, el("b", { text: s.name }), expandable(s.how, "s")))))] : null,
     ["💬", "Chat", () => sheet("Messages", ...v.thread.slice(-12).map((m) => el("div", { class: `msg${m.mine ? " out" : ""}` }, el("span", { class: "by", text: `${m.mine ? "you" : m.who} · ${m.time}` }), expandable(m.text, ""))))],
     p?.guide ? ["📍", "Guide", `guide.html?case=${encodeURIComponent(p.id)}`] : null,
     ["🏠", "My flat", `api/units/${encodeURIComponent(v.unit)}/twin`],
@@ -90,7 +90,15 @@ async function findSheet(open = null) {
     s.guide ? el("button", { class: "b ok", type: "button", text: "Guide me there", onclick: () => go(s) }) : null)));
 }
 
-async function load() { v = await api(`api/me/guest?r=${encodeURIComponent(r)}`); kit ||= await api(`api/units/${encodeURIComponent(v.unit)}/home?for=guest`).catch(() => ({ spots: [] })); $("me").textContent = initials(v.guest); paint(); }
+// Door instructions are only shown after a code sent to the guest's own phone was typed in.
+let pass = ""; try { pass = sessionStorage.getItem(`pass:${r}`) || ""; } catch { /* private mode: ask each time */ }
+function unlockSheet() {
+  let id = null; const note = el("p", { class: "s", text: "We text a code to the phone on your booking." }), code = el("input", { class: "in", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6", placeholder: "Code" });
+  const sendCode = el("button", { class: "btn", type: "button", text: "Text me a code", onclick: async () => { try { const x = await api("api/verify/start", { method: "POST", json: { guest: r } }); id = x.id; note.textContent = `Sent to the number ending ${x.to}.`; form.hidden = false; sendCode.textContent = "Send again"; code.focus(); } catch (e) { note.textContent = e.message; } } });
+  const form = el("form", { class: "row", hidden: true, onsubmit: async (e) => { e.preventDefault(); try { pass = (await api("api/verify/check", { method: "POST", json: { id, code: code.value } })).pass; try { sessionStorage.setItem(`pass:${r}`, pass); } catch { /* fine */ } document.querySelectorAll(".veil,.sheet").forEach((n) => n.remove()); await load(); toast("Unlocked"); } catch (err) { note.textContent = err.message; } } }, code, el("button", { class: "btn", type: "submit", text: "Unlock" }));
+  sheet("Check it is you", note, sendCode, form);
+}
+async function load() { v = await (async () => { const res = await fetch(`api/me/guest?r=${encodeURIComponent(r)}`, { headers: pass ? { "x-settled-pass": pass } : {} }); const d = await res.json(); if (!res.ok) throw new Error(d.error || "That did not work."); return d; })(); kit ||= await api(`api/units/${encodeURIComponent(v.unit)}/home?for=guest`).catch(() => ({ spots: [] })); $("me").textContent = initials(v.guest); paint(); }
 
 async function send(call, aloud) {
   busy = true; $("say").placeholder = "one sec…";

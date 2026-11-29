@@ -4,6 +4,7 @@
 import { $, el, api } from "./dom.js";
 import { mountMap } from "./map.js";
 import { advance, createStepDetector, compassOf } from "./pose.js";
+import { onPose, tell, isNative } from "./native.js";
 
 const id = new URLSearchParams(location.search).get("case") || "";
 const path = `api/cases/${encodeURIComponent(id)}`;
@@ -14,6 +15,7 @@ if (/^(guest|owner|setup|field|desk)\.html(\?[\w=&%.-]*)?$/.test(back)) $("back"
 let guide = null, map = null, position = null, heading = null, following = false;
 
 function show(g) {
+  tellNative(g);
   guide = g; position = g.position || position;
   $("flat").textContent = g.unit; $("what").textContent = g.title;
   $("now").textContent = g.say;
@@ -38,6 +40,10 @@ function show(g) {
   $("tasks").replaceChildren(...(g.tasks.length ? g.tasks.map((k) => el("div", { class: "task", "data-state": k.done ? "done" : k === t ? "now" : "" }, el("span", { class: "dot" }),
     el("div", null, el("div", { class: "t", text: `${k.pinName} · ${k.room}` }), el("div", { class: "d", text: k.say }), k.check && !k.done ? el("div", { class: "d", text: `Photo not accepted: ${k.check.problems.join(", ")}.` }) : null))) : [el("p", { class: "note", text: "Nothing has to be done in the flat for this case." })]));
 }
+// Inside the native app the phone's own tracking says where it is: no camera looks, no step counting.
+let poseSent = 0, lastTold = "";
+onPose((p) => { if (performance.now() - poseSent < 250) return; poseSent = performance.now(); move({ ...p, source: "xr" }); });
+function tellNative(g) { const t = g?.next, key = `${t?.id}|${g?.say}`; if (!isNative() || key === lastTold) return; lastTold = key; tell({ type: "guide", case: id, unit: g.unit, target: t ? { name: t.pinName, room: t.room, x: t.x, y: t.y } : null, say: g.say }); }
 async function move(spot) { try { show(await api(`${path}/position`, { method: "POST", json: spot })); } catch (e) { $("where").textContent = e.message; } }
 
 // Read aloud. The server speaks the instruction in the guest's language (Gradium); when that is not there

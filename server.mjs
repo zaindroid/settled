@@ -12,7 +12,7 @@
 //   POST /api/cases/<id>/tag?name=&note=        tag the spot you are at with a name and a reference frame
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadWorld, at, reservation, guestName, inStay } from "./core/world.mjs";
@@ -25,6 +25,7 @@ import { createGenerator } from "./core/generate.mjs";
 import { createWriter } from "./core/write.mjs";
 import { guideFor, direction, placeAt, roomSaid, checkPhoto } from "./core/guide.mjs";
 import { createPositions } from "./core/position.mjs";
+import { createSms, createVerify, createPasses } from "./core/vonage.mjs";
 import { people, guestView, ownerView, ownerAnswers, fieldView } from "./core/views.mjs";
 import { see, createLandmarks, createSteadier } from "./core/see.mjs";
 import { createPlans, roomsOf, schematic } from "./core/place.mjs";
@@ -42,7 +43,7 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ttf": "font/ttf", ".webmanifest": "application/manifest+json" };
 const SECURITY = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "content-security-policy": "default-src 'self'; style-src 'self'; script-src 'self'; media-src 'self' blob: data:; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'" };
 
-export function createApp({ decide, write = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", whatsappGuest = "", vectorise = null, dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places"), outDir = join(ROOT, "out"), unitsFile = join(ROOT, "data", "units.json") }) {
+export function createApp({ decide, write = null, listen = null, speak = null, whatsapp = null, sms = createSms(), verify = createVerify(),  signatureSecret = "", webhookSecret = "", whatsappGuest = "", vectorise = null, dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places"), outDir = join(ROOT, "out"), unitsFile = join(ROOT, "data", "units.json") }) {
   let live = null, replays = new Map(), guideState = {};
   const addedUnits = createUnits(unitsFile), worldNow = () => loadWorld(dataDir, addedUnits.all());
   const positions = createPositions(), landmarks = createLandmarks(placesDir), steady = createSteadier(), plans = createPlans(placesDir), homes = createHomes(placesDir), finds = new Map();
@@ -55,6 +56,8 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
    * only to a contact the owner added and marked for WhatsApp: the numbers that come with the data pack are
    * never messaged.
    */
+  const passes = createPasses();
+  const phoneOf = (w, subject) => subject.startsWith("guest:") ? reservation(w, subject.slice(6))?.guest?.phone : (w.people.find((p) => p.name === subject.slice(6))?.contacts || []).find((c) => c.type === "phone")?.value;
   async function ticket(w, cases, from) {
     for (const x of w.log.slice(from)) {
       if (!["call", "email"].includes(x.kind) || !x.caseId) continue;
@@ -65,6 +68,8 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         if (whatsapp?.ready) { try { t.sent = await whatsapp.send(contact.phone, t.text); t.via = "WhatsApp"; } catch (e) { t.sent = { sent: false, reason: e.message }; } }
         else t.sent = { sent: false, reason: "WhatsApp is not set up on this server." };
       }
+      // no WhatsApp for this person, or it did not go through: a plain text message carries the ticket
+      if (contact.source === "owner" && contact.phone && !t.sent?.sent && sms.ready) { try { const r = await sms.send(contact.phone, t.text); if (r.sent) { t.sent = r; t.via = "SMS"; } else t.sent ||= r; } catch (e) { t.sent ||= { sent: false, reason: e.message }; } }
       w.tickets.push(t);
     }
   }
@@ -152,12 +157,24 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         res.writeHead(200, { ...SECURITY, "content-type": audio.mime, "cache-control": "no-store", "content-length": audio.audio.length }); return res.end(audio.audio);
       }
       // ---- what each kind of person sees ----
+      // ---- a code to the phone before anything sensitive is shown (Vonage Verify) ----
+      if (url.pathname === "/api/verify/start" && req.method === "POST") {
+        live ||= start(); const { w } = await live, data = await body(req), subject = data.guest ? `guest:${String(data.guest).slice(0, 40)}` : data.owner ? `owner:${String(data.owner).slice(0, 80)}` : "";
+        const phone = subject && phoneOf(w, subject);
+        if (!phone) return send(res, 404, { error: "There is no phone number on file to send a code to." });
+        const v = await verify.start(phone); passes.expect(v.id, subject);
+        return send(res, 200, { id: v.id, to: `…${String(phone).replace(/\D/g, "").slice(-3)}`, sentBy: v.local ? "this server's log (no text message service is set up)" : "text message" });
+      }
+      if (url.pathname === "/api/verify/check" && req.method === "POST") {
+        const data = await body(req), ok = await verify.check(String(data.id || ""), String(data.code || "")), pass = ok ? passes.issue(String(data.id)) : null;
+        return pass ? send(res, 200, { pass }) : send(res, 403, { error: "That code is not right. Try again or ask for a new one." });
+      }
       if (url.pathname === "/api/people" && req.method === "GET") { live ||= start(); const { w } = await live; return send(res, 200, people(w)); }
       if (url.pathname.startsWith("/api/me/")) {
         live ||= start(); const { w, cases } = await live, q = url.searchParams, who = url.pathname.slice(8);
         if (who === "owner/answer" && req.method === "POST") { const data = await body(req), from = w.log.length, ok = ownerAnswers(w, cases, String(data.owner || ""), { case: String(data.case || ""), step: String(data.step || ""), yes: data.yes === true, note: String(data.note || "") }); await after(w, cases, from); return ok ? send(res, 200, ownerView(w, cases, String(data.owner))) : send(res, 404, { error: "Nothing is waiting for that answer." }); }
         if (req.method !== "GET") return send(res, 405, { error: "This method is not supported here." });
-        if (who === "guest") { const view = guestView(w, cases, q.get("r") || ""); if (!view) return send(res, 404, { error: "Nobody is known by that." }); for (const p of view.problems) p.notified = w.tickets.filter((t) => t.caseId === p.id).map(({ to, role, via, at }) => ({ to, role: ROLES[role], via, at })); return send(res, 200, view); }
+        if (who === "guest") { const view = guestView(w, cases, q.get("r") || ""); if (!view) return send(res, 404, { error: "Nobody is known by that." }); if (!passes.allowed(req.headers["x-settled-pass"], `guest:${view.reservation}`)) { view.locked = true; view.wayIn = []; } for (const p of view.problems) p.notified = w.tickets.filter((t) => t.caseId === p.id).map(({ to, role, via, at }) => ({ to, role: ROLES[role], via, at })); return send(res, 200, view); }
         const view = who === "guest" ? null : who === "owner" ? ownerView(w, cases, q.get("name") || "") : who === "field" ? fieldView(w, cases, q.get("name") || "") : null;
         return view ? send(res, 200, view) : send(res, 404, { error: "Nobody is known by that." });
       }
@@ -227,6 +244,13 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
           finds.set(id, { id, category: "find", topic: "find", spotId: spot?.id || null, unit: u.resourceId, unitName: u.name, reservation: r?.resourceId || null, reservations: r ? [r.resourceId] : [], guest: r ? guestName(r) : null, language: r ? (w.languages?.[r.resourceId] || r.guest?.preferredLanguage || "en") : "en", title: spot ? `Find: ${spot.name}` : `Walk ${u.name}`, quote: "", status: "open", steps: [], facts: [], evidence: [], timeline: [], flags: {}, vars: {} });
           return send(res, 201, { case: id, guide: `guide.html?case=${id}` });
         }
+        return send(res, 405, { error: "This method is not supported here." });
+      }
+      const wm = url.pathname.match(/^\/api\/units\/(unt-[a-f0-9]{6,20})\/worldmap$/); // the AR world map of a scanned flat, kept for the phones that are guided there
+      if (wm) {
+        const dir = join(placesDir, wm[1]), file = join(dir, "worldmap.bin");
+        if (req.method === "PUT") { const buf = await raw(req, 60 * 1024 * 1024); if (buf.length < 16) return send(res, 400, { error: "The world map is empty." }); mkdirSync(dir, { recursive: true }); writeFileSync(file, buf); return send(res, 201, { bytes: buf.length }); }
+        if (req.method === "GET") { if (!existsSync(file)) return send(res, 404, { error: "No world map was saved for this flat." }); const buf = readFileSync(file); res.writeHead(200, { ...SECURITY, "content-type": "application/octet-stream", "cache-control": "no-store", "content-length": buf.length }); return res.end(buf); }
         return send(res, 405, { error: "This method is not supported here." });
       }
       const pl = url.pathname.match(/^\/api\/units\/(unt-[a-f0-9]{6,20})\/(plan|scan|plan\/room)$/);
@@ -370,5 +394,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const write = fake ? null : createWriter({ generate: createGenerator({ apiKey: process.env.GEMINI_API_KEY }).generate });
   const env = process.env, voice = env.GRADIUM_API_KEY && !fake ? { listen: createListener({ apiKey: env.GRADIUM_API_KEY }).listen, speak: createSpeaker({ apiKey: env.GRADIUM_API_KEY }).speak } : {};
   const whatsapp = createWhatsApp({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_WHATSAPP_NUMBER });
-  createServer(createApp({ decide, write, ...voice, whatsapp, vectorise: env.F13_BASE_URL && env.F13_API_KEY && !fake ? nodeVectoriser(env).vectorise : null, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "", whatsappGuest: env.WHATSAPP_GUEST || "" })).listen(port, host, () => console.log(`Settled is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
+  const sms = createSms({ apiKey: fake ? "" : env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_SMS_FROM || "Settled" }), verify = createVerify({ apiKey: fake ? "" : env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET });
+  createServer(createApp({ decide, write, ...voice, whatsapp, sms, verify, vectorise: env.F13_BASE_URL && env.F13_API_KEY && !fake ? nodeVectoriser(env).vectorise : null, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "", whatsappGuest: env.WHATSAPP_GUEST || "" })).listen(port, host, () => console.log(`Settled is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
 }

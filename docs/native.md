@@ -22,8 +22,8 @@ iPhone: RoomPlan (`RoomCaptureSession`) while the owner walks the flat. When it 
    The server finds the rooms, names them largest first, and the 3D view builds walls, doors and furniture
    from them (`twin/walls.mjs`). The 2D map, the pins and the guide switch to the scan by themselves.
 2. Save the ARKit world map (`ARSession.getCurrentWorldMap`) and upload it with the unit, so renters'
-   phones can relocalise in the same coordinates. **(to build:** `PUT /api/units/<unit>/worldmap`, stored
-   next to the plan.)
+   phones can relocalise in the same coordinates. `PUT /api/units/<unit>/worldmap` with the archived map as the body (up to 60 MB);
+   the renter's phone gets it back with `GET /api/units/<unit>/worldmap`.
 3. Better than OBJ, later: send RoomPlan's own result (walls with their size and position, doors, room types)
    so rooms are named without guessing. **(to build:** `POST /api/units/<unit>/roomplan`.)
 
@@ -76,3 +76,27 @@ route, apart from the two marked **(to build)**.
   Google Play.
 - Both talk to the same server over https. Until they exist, the web app can be added to the home screen
   (Share → Add to Home Screen on iPhone, Install app on Android Chrome) and opens full screen.
+
+## 5. Showing the web pages inside the native app
+
+The iPhone app does not have to rebuild the screens. It can show the same pages in a `WKWebView` and add what
+only native code has. `public/native.js` is the door between the two:
+
+- Native to page: `window.Settled.pose({x, y, heading_deg})` in plan metres, as often as ARKit has a pose.
+  The guide then takes its position from that and stops looking through the camera and counting steps.
+  `window.Settled.scanned({unit})` after a scan upload.
+- Page to native: a script message handler named `settled` receives
+  `{type: "guide", case, unit, target: {name, room, x, y}, say}` whenever the next step changes, so the app can
+  draw an arrow in AR to the target and speak `say`.
+- Android: a `JavascriptInterface` named `SettledAndroid` with `post(String)` receives the same messages as JSON.
+
+Pages need the camera and microphone permission of the web view (`WKUIDelegate` media capture) for the voice
+button and the web camera fallback.
+
+## 6. Codes and notifications
+
+- Door instructions are only returned by `GET /api/me/guest` with a pass in the `x-settled-pass` header. The
+  pass comes from `POST /api/verify/start {guest}` then `POST /api/verify/check {id, code}` (Vonage Verify).
+  A native app can keep the pass in the Keychain.
+- Tickets go to the contacts the owner added: WhatsApp when the contact is marked for it, a text message
+  otherwise (Vonage Messages and SMS).

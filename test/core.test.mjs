@@ -347,3 +347,52 @@ test("fix it with me: the right fix for the words, its steps for this flat, one 
   assert.equal(g.next, null);
   assert.match(fixReport("router", steps), /^The internet does not work\. I tried the guide: Unplug.*It still does not work\.$/);
 });
+
+test("Vonage: a text carries the ticket, and a code to the phone opens what is sensitive", async () => {
+  const { createSms, createVerify, createPasses } = await import("../core/vonage.mjs");
+  const calls = [];
+  const net = (answer) => async (url, o) => { calls.push([url, String(o.body)]); return { ok: true, status: 200, json: async () => answer }; };
+  const sms = createSms({ apiKey: "k", apiSecret: "s", fetchImpl: net({ messages: [{ status: "0", "message-id": "m1" }] }) });
+  assert.deepEqual(await sms.send("+49 170 1234567", "Ticket T001"), { sent: true, id: "m1" });
+  assert.match(calls[0][1], /to=491701234567/);
+  assert.equal((await createSms({}).send("+491701234567", "x")).sent, false);          // no key: nothing is sent, and it says so
+  assert.equal((await sms.send("12", "x")).sent, false);
+  // without the service the code goes to the server's log only
+  const lines = [], local = createVerify({ log: (l) => lines.push(l) });
+  const a = await local.start("+49 170 1234567");
+  assert.equal(a.local, true);
+  const code = lines[0].match(/: (\d{4})$/)[1];
+  assert.equal(await local.check(a.id, "0000" === code ? "1111" : "0000"), false);
+  assert.equal(await local.check(a.id, code), true);
+  assert.equal(await local.check(a.id, code), false);                                  // a code works once
+  await assert.rejects(() => local.start("12"));
+  const real = createVerify({ apiKey: "k", apiSecret: "s", fetchImpl: net({ status: "0", request_id: "abcdef0123456789abcd" }) });
+  assert.equal((await real.start("+491701234567")).id, "abcdef0123456789abcd");
+  assert.equal(await real.check("abcdef0123456789abcd", "1234"), true);
+  const passes = createPasses();
+  passes.expect("id1", "guest:rsv-1");
+  const token = passes.issue("id1");
+  assert.equal(passes.allowed(token, "guest:rsv-1"), true);
+  assert.equal(passes.allowed(token, "guest:rsv-2"), false);                           // a pass is for one person
+  assert.equal(passes.allowed("nope", "guest:rsv-1"), false);
+  assert.equal(passes.issue("id1"), null);
+});
+
+test("door instructions stay locked until the guest's phone is verified", async () => {
+  const { createApp } = await import("../server.mjs"); const { createVerify } = await import("../core/vonage.mjs"); const http = await import("node:http");
+  const lines = [], app = createApp({ decide: fakeDecide, verify: createVerify({ log: (l) => lines.push(l) }) });
+  const server = http.createServer(app).listen(0); await new Promise((r) => server.once("listening", r));
+  const base = `http://127.0.0.1:${server.address().port}`, r = "rsv-3eeb36b503f1", j = async (path, o) => { const x = await fetch(base + path, o); return [x.status, await x.json()]; };
+  try {
+    const [, locked] = await j(`/api/me/guest?r=${r}`);
+    assert.equal(locked.locked, true); assert.deepEqual(locked.wayIn, []);
+    const [, started] = await j("/api/verify/start", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ guest: r }) });
+    assert.match(started.to, /^…\d{3}$/);
+    assert.equal(JSON.stringify(started).includes(lines[0].slice(-4)), false, "the code never goes to the page");
+    assert.equal((await j("/api/verify/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: started.id, code: "x" }) }))[0], 403);
+    const [, ok] = await j("/api/verify/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: started.id, code: lines[0].slice(-4) }) });
+    const [, open] = await j(`/api/me/guest?r=${r}`, { headers: { "x-settled-pass": ok.pass } });
+    assert.ok(open.wayIn.length > 0); assert.notEqual(open.locked, true);
+    assert.equal((await j(`/api/me/guest?r=rsv-198d6c3f0eda`, { headers: { "x-settled-pass": ok.pass } }))[1].locked, true, "another guest's doors stay locked");
+  } finally { server.close(); }
+});
