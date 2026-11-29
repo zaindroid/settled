@@ -473,15 +473,15 @@ test("a complaint becomes a ticket on the plumber's WhatsApp with Done and Rejec
     const toPlumber = sent.find((m) => digits(m.to) === digits(PLUMBER) && m.buttons);
     assert.ok(toPlumber, "the plumber gets the ticket on WhatsApp");
     assert.match(toPlumber.text, /Plumber needed: Flat is cold, no hot water\nTicket Test Flat\nGuest: "It is very cold in here.*"\nDone or reject: https:\/\/demo\.example\/x\/ticket\.html\?t=[a-f0-9]{24}/);
-    const token = toPlumber.buttons[0].split(":")[1];
-    assert.deepEqual(toPlumber.buttons, [`done:${token}`, `reject:${token}`]);
+    const token = toPlumber.buttons[0].split(":")[2];
+    assert.deepEqual(toPlumber.buttons, [`settled:done:${token}`, `settled:reject:${token}`]);
     assert.ok(sent.some((m) => m.by === "sms" && digits(m.to) === digits(OWNER) && /has the ticket/.test(m.text)), "the owner is told by text");
     assert.ok(!sent.some((m) => /Haustechnik|Kowalczyk/.test(m.to)), "nobody from the demo data is messaged");
     // a wrong phone cannot press the plumber's button
     assert.equal((await post("/webhooks/whatsapp?secret=s3", { from: digits(GUEST), message_type: "reply", reply: { id: `done:${token}` } }))[1].ticket, undefined);
     const [, done] = await post("/webhooks/whatsapp?secret=s3", { from: digits(PLUMBER), message_type: "reply", reply: { id: `done:${token}`, title: "Done ✓" } });
     assert.equal(done.status, "claimed");
-    assert.ok(sent.some((m) => digits(m.to) === digits(GUEST) && m.buttons?.[0] === `works:${token}`), "the guest is asked on WhatsApp whether it works");
+    assert.ok(sent.some((m) => digits(m.to) === digits(GUEST) && m.buttons?.[0] === `settled:works:${token}`), "the guest is asked on WhatsApp whether it works");
     const [, view] = await fetch(`${base}/api/me/guest?r=${home.guest}`).then(async (x) => [x.status, await x.json()]);
     assert.equal(view.problems[0].claim.by, "Pete Plumber", "and in the app");
     const [, page] = await fetch(`${base}/api/tickets/${token}`).then(async (x) => [x.status, await x.json()]);

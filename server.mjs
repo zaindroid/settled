@@ -99,7 +99,7 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
     const photos = photosOf(cases, t), text = forResponsible({ ...t, photos: photos.length }, { link: abs(`ticket.html?t=${t.token}`), reopened });
     if (t.whatsapp && whatsapp?.ready) {
       try {
-        t.sent = await whatsapp.sendButtons(t.phone, text, [{ id: `done:${t.token}`, title: "Done ✓" }, { id: `reject:${t.token}`, title: "Reject" }]);
+        t.sent = await whatsapp.sendButtons(t.phone, text, [{ id: `settled:done:${t.token}`, title: "Done ✓" }, { id: `settled:reject:${t.token}`, title: "Reject" }]);
       } catch (e) { try { t.sent = await whatsapp.send(t.phone, text); } catch (e2) { t.sent = { sent: false, reason: e2.message }; } }   // a number or sandbox without buttons still gets the ticket and its link
       if (t.sent?.sent) { t.via = "WhatsApp"; for (let i = 0; i < photos.length; i++) await whatsapp.sendImage(t.phone, abs(`api/tickets/${t.token}/photo/${i}`), i ? "" : `Photo from the guest · ${t.flat}`).catch(() => {}); return; }
     }
@@ -128,7 +128,7 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
       const s = c.steps.find((x) => x.kind === "ask" && x.state === "waiting" && x.party === t.to);
       if (s) { s.state = "done"; s.at = w.now; s.note = `${t.to}, ${via}: fixed${t.note ? `. "${t.note}"` : ""}`; }
       c.lastAnswer = `${t.to} says it is fixed`;
-      await tellGuest(w, t, `${t.to} says "${t.title}" is fixed. Does it work now?`, [{ id: `works:${t.token}`, title: "It works ✓" }, { id: `broken:${t.token}`, title: "Still broken" }]);
+      await tellGuest(w, t, `${t.to} says "${t.title}" is fixed. Does it work now?`, [{ id: `settled:works:${t.token}`, title: "It works ✓" }, { id: `settled:broken:${t.token}`, title: "Still broken" }]);
     }
     if ((action === "works" || action === "broken") && t.reservation) {
       const r = reservation(w, t.reservation);
@@ -343,7 +343,7 @@ It opens the way in to ${w.units.find((u) => u.resourceId === r.unitResourceId)?
         live ||= start(); const { w, cases } = await live, from = String(m.from || "");
         {
           const said = m.message_type === "reply" ? String(m.reply?.id || "") : m.message_type === "button" ? String(m.button?.payload || "") : "";
-          const tapped = said.match(/^(done|reject|works|broken):([a-f0-9]{24})$/), byText = !tapped && m.message_type === "text" ? replyAction(m.text) : null;
+          const tapped = said.match(/^(?:settled:)?(done|reject|works|broken):([a-f0-9]{24})$/), byText = !tapped && m.message_type === "text" ? replyAction(m.text) : null;
           let t = tapped && w.tickets.find((x) => x.token === tapped[2]);
           if (!t && byText) t = [...w.tickets].reverse().find((x) => ["open", "claimed", "rejected"].includes(x.status) && sameNumber(x.phone, from));
           const action = tapped ? tapped[1] : byText?.action;
@@ -562,6 +562,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const write = fake ? null : createWriter({ generate: createGenerator({ apiKey: process.env.GEMINI_API_KEY }).generate });
   const env = process.env, voice = env.GRADIUM_API_KEY && !fake ? { listen: createListener({ apiKey: env.GRADIUM_API_KEY }).listen, speak: createSpeaker({ apiKey: env.GRADIUM_API_KEY }).speak } : {};
   const whatsapp = createWhatsApp({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_WHATSAPP_NUMBER });
+  // with a WhatsApp gateway in front of a shared sandbox: every number Settled writes to is announced, so replies come back here
+  if (env.GATEWAY_URL && env.GATEWAY_SECRET) for (const k of ["send", "sendButtons", "sendImage"]) {
+    const plain = whatsapp[k];
+    whatsapp[k] = async (to, ...rest) => { const out = await plain(to, ...rest); if (out?.sent) fetch(`${env.GATEWAY_URL.replace(/\/$/, "")}/claim`, { method: "POST", headers: { "content-type": "application/json", "x-gateway-secret": env.GATEWAY_SECRET }, body: JSON.stringify({ app: "settled", phone: to, id: out.id || null }), signal: AbortSignal.timeout(5000) }).catch(() => {}); return out; };
+  }
   const sms = createSms({ apiKey: fake ? "" : env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_SMS_FROM || "Settled" }), verify = createVerify({ apiKey: fake ? "" : env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET });
   createServer(createApp({ decide, write, ...voice, whatsapp, sms, verify, publicUrl: env.PUBLIC_URL || "", vectorise: env.F13_BASE_URL && env.F13_API_KEY && !fake ? nodeVectoriser(env).vectorise : null, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "", whatsappGuest: env.WHATSAPP_GUEST || "" })).listen(port, host, () => console.log(`Settled is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
 }
