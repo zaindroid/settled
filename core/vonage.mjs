@@ -22,16 +22,23 @@ export function createSms({ apiKey, apiSecret, from = "Settled", fetchImpl = fet
   return { ready, send };
 }
 
-export function createVerify({ apiKey, apiSecret, brand = "Settled", fetchImpl = fetch, log = console.log, now = () => Date.now() } = {}) {
+export function createVerify({ apiKey, apiSecret, brand = "Settled", workflowId = 6, fetchImpl = fetch, log = console.log, now = () => Date.now() } = {}) {   // workflow 6: one text message, never a phone call
   const ready = !!(apiKey && apiSecret), local = new Map(); // id -> {code, until, tries}
   /** `local`: a number that must not get a text (from demo data): the code stays on this server. */
   async function start(phone, { local: keep = false } = {}) {
     if (digits(phone).length < 8) throw Object.assign(new Error("There is no phone number to send a code to."), { status: 400 });
     if (!ready || keep) { const id = `local-${randomBytes(8).toString("hex")}`, code = String(randomInt(0, 10000)).padStart(4, "0"); local.set(id, { code, until: now() + 5 * 60000, tries: 0 }); log(`Code for the phone ending in ${digits(phone).slice(-3)}: ${code}`); return { id, local: true }; }
-    const res = await fetchImpl("https://api.nexmo.com/verify/json", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form({ api_key: apiKey, api_secret: apiSecret, number: digits(phone), brand, code_length: 4 }), signal: AbortSignal.timeout(20000) });
+    const res = await fetchImpl("https://api.nexmo.com/verify/json", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form({ api_key: apiKey, api_secret: apiSecret, number: digits(phone), brand, code_length: 4, workflow_id: workflowId }), signal: AbortSignal.timeout(20000) });
     const j = await res.json().catch(() => ({}));
     if (j.status !== "0") throw Object.assign(new Error(`The code could not be sent: ${String(j.error_text || res.status).slice(0, 120)}`), { status: 502 });
     return { id: j.request_id, local: false };
+  }
+  /** A code this server makes and keeps, for sending by another channel (WhatsApp). The caller delivers `code`. */
+  function issue(phone) {
+    if (digits(phone).length < 8) throw Object.assign(new Error("There is no phone number to send a code to."), { status: 400 });
+    const id = `local-${randomBytes(8).toString("hex")}`, code = String(randomInt(0, 10000)).padStart(4, "0");
+    local.set(id, { code, until: now() + 5 * 60000, tries: 0 });
+    return { id, code };
   }
   async function check(id, code) {
     const given = String(code || "").replace(/\D/g, "");
@@ -41,7 +48,7 @@ export function createVerify({ apiKey, apiSecret, brand = "Settled", fetchImpl =
     const res = await fetchImpl("https://api.nexmo.com/verify/check/json", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form({ api_key: apiKey, api_secret: apiSecret, request_id: id, code: given }), signal: AbortSignal.timeout(20000) });
     return (await res.json().catch(() => ({}))).status === "0";
   }
-  return { ready, start, check };
+  return { ready, start, issue, check };
 }
 
 /** Who has proven they hold the phone: a random token per person, good for twelve hours. */

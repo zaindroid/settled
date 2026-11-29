@@ -95,8 +95,8 @@ async function findSheet(open = null) {
 // Door instructions are only shown after a code sent to the guest's own phone was typed in.
 let pass = ""; try { pass = sessionStorage.getItem(`pass:${r}`) || ""; } catch { /* private mode: ask each time */ }
 function unlockSheet() {
-  let id = null; const note = el("p", { class: "s", text: "We text a code to the phone on your booking." }), code = el("input", { class: "in", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6", placeholder: "Code" });
-  const sendCode = el("button", { class: "btn", type: "button", text: "Text me a code", onclick: async () => { try { const x = await api("api/verify/start", { method: "POST", json: { guest: r } }); id = x.id; note.textContent = `Sent to the number ending ${x.to}.`; form.hidden = false; sendCode.textContent = "Send again"; code.focus(); } catch (e) { note.textContent = e.message; } } });
+  let id = null; const note = el("p", { class: "s", text: "We send a code to the phone on your booking: WhatsApp or a text." }), code = el("input", { class: "in", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6", placeholder: "Code" });
+  const sendCode = el("button", { class: "btn", type: "button", text: "Text me a code", onclick: async () => { try { const x = await api("api/verify/start", { method: "POST", json: { guest: r } }); id = x.id; note.textContent = `Sent by ${x.sentBy === "WhatsApp" ? "WhatsApp" : "text"} to the number ending ${x.to}.`; form.hidden = false; sendCode.textContent = "Send again"; code.focus(); } catch (e) { note.textContent = e.message; } } });
   const form = el("form", { class: "row", hidden: true, onsubmit: async (e) => { e.preventDefault(); try { pass = (await api("api/verify/check", { method: "POST", json: { id, code: code.value } })).pass; try { sessionStorage.setItem(`pass:${r}`, pass); } catch { /* fine */ } document.querySelectorAll(".veil,.sheet").forEach((n) => n.remove()); await load(); toast("Unlocked"); } catch (err) { note.textContent = err.message; } } }, code, el("button", { class: "btn", type: "submit", text: "Unlock" }));
   sheet("Check it is you", note, sendCode, form);
 }

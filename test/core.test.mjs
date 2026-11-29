@@ -493,3 +493,29 @@ test("a complaint becomes a ticket on the plumber's WhatsApp with Done and Rejec
     assert.equal((await post(`/api/tickets/${token}/reject`, {}))[0], 409, "a settled ticket cannot be rejected");
   } finally { server.close(); }
 });
+
+test("codes never come by phone call: one text message, or WhatsApp for a renter on it", async () => {
+  const { createVerify } = await import("../core/vonage.mjs");
+  let asked = "";
+  const v = createVerify({ apiKey: "k", apiSecret: "s", fetchImpl: async (url, o) => { asked = String(o.body); return { json: async () => ({ status: "0", request_id: "abcdef0123456789abcdef" }) }; } });
+  await v.start("+49 170 0000009");
+  assert.match(asked, /workflow_id=6/, "Vonage workflow 6: a text message only, no voice call");
+  const { createApp } = await import("../server.mjs"); const http = await import("node:http");
+  const { mkdtempSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "settled-")), sent = [];
+  const whatsapp = { ready: true, send: async (to, text) => (sent.push({ to, text }), { sent: true }), sendButtons: async () => ({ sent: true }), sendImage: async () => ({ sent: true }) };
+  const app = createApp({ decide: fakeDecide, whatsapp, verify: createVerify({ log: () => {} }), placesDir: join(dir, "p"), unitsFile: join(dir, "u.json") });
+  const server = http.createServer(app).listen(0); await new Promise((r) => server.once("listening", r));
+  const base = `http://127.0.0.1:${server.address().port}`, post = async (p, j, h = {}) => { const x = await fetch(base + p, { method: "POST", headers: { "content-type": "application/json", ...h }, body: JSON.stringify(j) }); return [x.status, await x.json()]; };
+  try {
+    const [, home] = await post("/api/units", { name: "Code Flat", owner: "Cora Owner", guestName: "Rita Renter", guestPhone: "+49 170 0000008", rooms: ["Living room"], demo: true });
+    const [, started] = await post("/api/verify/start", { guest: home.guest });
+    assert.equal(started.sentBy, "WhatsApp");
+    const code = sent.at(-1).text.match(/code: (\d{4})/)[1];
+    assert.equal(JSON.stringify(started).includes(code), false, "the code is on the renter's phone, never on the page");
+    const [status, ok] = await post("/api/verify/check", { id: started.id, code });
+    assert.equal(status, 200);
+    const open = await (await fetch(`${base}/api/me/guest?r=${home.guest}`, { headers: { "x-settled-pass": ok.pass } })).json();
+    assert.notEqual(open.locked, true);
+  } finally { server.close(); }
+});

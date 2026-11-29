@@ -250,7 +250,18 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         live ||= start(); const { w } = await live, data = await body(req), subject = data.guest ? `guest:${String(data.guest).slice(0, 40)}` : data.owner ? `owner:${String(data.owner).slice(0, 80)}` : "";
         const phone = subject && phoneOf(w, subject);
         if (!phone) return send(res, 404, { error: "There is no phone number on file to send a code to." });
-        const demo = !trusted(w, subject), v = await verify.start(phone, { local: demo }); passes.expect(v.id, subject);
+        const demo = !trusted(w, subject);
+        // a renter on WhatsApp gets the code there; everyone else by one text message (never a call)
+        const r = subject.startsWith("guest:") ? reservation(w, subject.slice(6)) : null, viaWhatsApp = !demo && r && whatsapp?.ready && data.channel !== "sms";
+        if (viaWhatsApp) {
+          const v = verify.issue(phone);
+          try { const out = await whatsapp.send(phone, `Your Settled code: ${v.code}
+It opens the way in to ${w.units.find((u) => u.resourceId === r.unitResourceId)?.name || "your flat"}. Valid for 5 minutes.`); if (!out.sent) throw new Error(out.reason); }
+          catch { const t = await verify.start(phone); passes.expect(t.id, subject); return send(res, 200, { id: t.id, to: `…${String(phone).replace(/\D/g, "").slice(-3)}`, sentBy: "text message" }); }
+          passes.expect(v.id, subject);
+          return send(res, 200, { id: v.id, to: `…${String(phone).replace(/\D/g, "").slice(-3)}`, sentBy: "WhatsApp" });
+        }
+        const v = await verify.start(phone, { local: demo }); passes.expect(v.id, subject);
         return send(res, 200, { id: v.id, to: `…${String(phone).replace(/\D/g, "").slice(-3)}`, sentBy: v.local ? (demo ? "this server's log (a demo-data number is never texted)" : "this server's log (no text message service is set up)") : "text message" });
       }
       if (url.pathname === "/api/verify/check" && req.method === "POST") {
