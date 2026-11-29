@@ -7,6 +7,12 @@ becomes a ticket on the right person's WhatsApp. Nothing is closed until there i
 Built for the Arbio track at BIG BERLIN HACK, on Arbio's data pack (`data/arbio/`, everything in it is
 invented by Arbio).
 
+**Try the web app:** https://zainey.tail51b02f.ts.net/s-0iRNASKkmVrT/
+
+**LiDAR scanning works only in the iPhone and iPad version of the app**, on a device with a LiDAR sensor. The
+web app does everything else in any phone browser, and takes the flat as a scan file (OBJ or PLY) or a photo
+of the floor plan instead.
+
 ## What makes it different
 
 - **A live agent that knows where you are.** The phone camera places the guest on a 3D twin of the flat about
