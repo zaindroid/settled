@@ -3,12 +3,12 @@
 //   an owner   their flats, what happened in them, and the answers only they can give (a repair over budget)
 //   on site    the tasks of today for a cleaner, a technician or Field Ops, each with its place and its proof
 // Pure functions over the world and the cases. Nothing here decides anything.
-import { unit, reservation, guestName, bookingsOf, inStay, arrives, leaves, conversationOf, lines, alive, hhmm, day, act } from "./world.mjs";
+import { unit, reservation, guestName, bookingsOf, inStay, arrives, leaves, conversationOf, lines, alive, hhmm, day, act, namesFlat } from "./world.mjs";
 import { party } from "./playbook.mjs";
 import { guideFor } from "./guide.mjs";
 import { work } from "./cases.mjs";
 
-const ownerOf = (w, u) => u.owner || (w.people.find((p) => p.type === "Owner" && new RegExp(u.name.split(" ")[0], "i").test(p.description || "")) || {}).name || null;
+const ownerOf = (w, u) => u.owner || (w.people.find((p) => p.type === "Owner" && namesFlat(p.description, u)) || {}).name || null;
 const short = (c) => ({ id: c.id, title: c.title, urgency: c.urgency, status: c.status, verdict: c.verdict, unit: c.unitName });
 
 /** Everyone who can open the app, for the sign-in screen. */

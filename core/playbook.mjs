@@ -9,7 +9,7 @@
 //   person  a decision a person must take, prepared for one tap    waits for the person
 //   hold    a replacement flat is searched and held                done when held, blocked when none is free
 //   proof   the thing that makes the case really done              done only on evidence, never on someone's word
-import { unit, reservation, guestName, guests, bookingsOf, arrives, leaves, freeFlats, day, inStay, knowledgeFor, act } from "./world.mjs";
+import { unit, reservation, guestName, guests, bookingsOf, arrives, leaves, freeFlats, day, inStay, knowledgeFor, act, namesFlat } from "./world.mjs";
 import { canExtend } from "./findings.mjs";
 import { contactFor } from "./home.mjs";
 
@@ -23,7 +23,7 @@ export function party(w, c, role) {
   if (mine) return mine.name;
   switch (role) {
     case "technician": return c.topic === "pest" ? "Schädlingsfrei Wien" : !berlin ? "Installateur Wagner" : /heating|hot water|boiler|shower|radiator|F\.?28|cold/i.test(`${c.topic} ${c.title} ${c.quote || ""}`) ? "Haustechnik Kowalczyk" : "ElektroBlitz Berlin";
-    case "owner": return (w.people.find((p) => p.type === "Owner" && new RegExp(u.name.split(" ")[0], "i").test(p.description || "")) || {}).name || "the owner";
+    case "owner": return u.owner || (w.people.find((p) => p.type === "Owner" && namesFlat(p.description, u)) || {}).name || "the owner";
     case "cleaning": return berlin ? "CleanCrew Berlin" : "Sauber & Co Wien";
     case "on_call": return berlin ? "Sophie Wendt" : "Katharina Gruber";
     case "building": return "building management";

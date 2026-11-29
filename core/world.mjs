@@ -10,6 +10,10 @@ export const local = (date, time = "00:00") => at(`${date}T${time}:00+01:00`);
 export const hhmm = (ms) => new Date(ms + 3600e3).toISOString().slice(11, 16);
 export const day = (ms) => new Date(ms + 3600e3).toISOString().slice(0, 10);
 const DEAD = new Set(["cancelled", "expired", "no_show"]);
+/** Text that may contain ( [ . * and the like, made safe to put inside a regular expression. */
+export const escapeRe = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Does this text name the flat's building ("Owner of Lindenhof.")? By the first word of the flat's name. */
+export const namesFlat = (text, u) => new RegExp(escapeRe(u.name.split(" ")[0]), "i").test(text || "");
 
 export function loadWorld(dir, extra = null) {
   const raw = {};
