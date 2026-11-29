@@ -50,6 +50,7 @@ export async function fakeDecide(input, questions) {
     else if (key === "wants_money" && n) out[key] = noul(NOUL.wants_money.test(line));
     else if (key === "holds") out[key] = noul(holds(ins.match(/met by now: "(.+?)"\. /)?.[1] || "", text));
     else if (/^e\d+$/.test(key)) { const meaning = ins.split("? ").slice(1).join("? "), cat = ORDER.find((k) => meaning.startsWith(CATEGORY_TEXT[k] || "\0")); out[key] = noul(cat ? WORDS[cat].test(line) : NOUL.risk.test(line) || NOUL.promise.test(line)); }
+    else if (key === "want") { const said = (text.match(/They say: "(.*)"/s)?.[1] || "").toLowerCase(); out[key] = choice(/where am i/.test(said) ? "where" : /how far|how long/.test(said) ? "far" : /again|repeat|what now|next/.test(said) ? "repeat" : /i am there|i'm there|found it|i see it/.test(said) ? "there" : /lost|cannot find|can't find|don't see/.test(said) ? "lost" : /\b(in|at) the \w+/.test(said) ? "room" : "other", Object.keys(q.criteria)); }
     else if (key === "room") { const said = (text.match(/says: "(.*)"/s)?.[1] || "").toLowerCase(); const hit = Object.entries(q.criteria).find(([k, d]) => k !== "unclear" && d.toLowerCase().replace(/^they are in or at: |\.$/g, "").split(/\s+/).some((word) => word.length > 3 && !["room", "with"].includes(word) && new RegExp(`\\b${word}\\b`).test(said))); out[key] = choice(hit ? hit[0] : "unclear", Object.keys(q.criteria)); }
     else if (key === "shows") out[key] = noul(true);
     else if (["dark", "blurred", "glare"].includes(key)) out[key] = noul(false);

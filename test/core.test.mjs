@@ -104,12 +104,12 @@ test("the on-site guide: a plan and pins from the unit's own data, directions fr
   assert.match(g.tasks[0].say, /reset/i);
   assert.match(direction(g, null), /^Go to the bathroom/);
   const hall = placeAt(g, { room: "hallway", heading_deg: 0 });
-  assert.equal(direction(g, hall), "You are in the hallway. Go to the bathroom.");
+  assert.match(direction(g, hall), /Walk .* to the .*bathroom\.$/);
   const heard = await roomSaid({ guide: g, text: "ok I am standing in the bathroom now", decide: fakeDecide });
   assert.equal(heard.room, "bathroom");
   const there = placeAt(g, { pin: "boiler" });
   assert.equal(there.roomName, "Bathroom");
-  assert.match(direction(g, there), /^Go to the bathroom\. On the boiler/);
+  assert.match(direction(g, there), /^You are there\. The gas boiler is right in front of you\. On the boiler/);
   assert.equal(placeAt(g, { x: NaN, y: 2 }), null);
   const check = await checkPhoto({ buf: Buffer.from([0xff, 0xd8, 0xff]), mime: "image/jpeg", task: g.tasks[0], decide: fakeDecide });
   assert.equal(check.done, true);
@@ -297,7 +297,7 @@ test("the home kit: filled from the listing, edited by the owner, found by the r
   const find = { id: "F01", category: "find", topic: "find", spotId: water.id, unit: loft, unitName: "Lindenhof Loft 31", reservation: null, reservations: [], title: "Find: Water stop", steps: [], timeline: [], facts: [], evidence: [], flags: {}, vars: {} };
   const g = guideFor(w, find, {}, marks);
   assert.equal(g.next.pinName, "Water stop");
-  assert.equal(direction(g, placeAt(g, { room: "hallway" })), "You are in the hallway. Go to the bathroom.");
+  assert.match(direction(g, placeAt(g, { room: "hallway" })), /Walk .* to the .*bathroom\.$/);
   assert.ok(homes.removeSpot(w, loft, water.id));
   assert.ok(!homes.get(w, loft).spots.some((s) => s.id === water.id));
 });
@@ -341,7 +341,7 @@ test("fix it with me: the right fix for the words, its steps for this flat, one 
   const marks = (await import("../core/home.mjs")).spotMarks(w, loft, kit), state = {};
   let g = guideFor(w, c, state, marks);
   assert.equal(g.tasks.length, steps.length);
-  assert.match(direction(g, placeAt(g, { room: "hallway" })), /^You are in the hallway\. Go to the gallery\./);   // the router is in the gallery
+  assert.match(direction(g, placeAt(g, { room: "hallway" })), /Walk .* to the gallery\.$/);   // the router is in the gallery
   for (const t of g.tasks) { assert.equal(guideFor(w, c, state, marks).next.id, t.id); state[t.id] = { done: true }; }
   g = guideFor(w, c, state, marks);
   assert.equal(g.next, null);
@@ -417,4 +417,40 @@ test("the owner's portal opens only after a code to the owner's phone, and only 
     assert.equal((await fetch(`${base}/api/units/unt-a80ad179fd0b/home`, { headers: { cookie } })).status, 403, "another owner's home is refused");
     assert.equal((await fetch(`${base}/api/me/owner`, { headers: { cookie: cookie.replace(/.$/, "x") } })).status, 403, "a changed cookie is worth nothing");
   } finally { server.close(); }
+});
+
+test("live navigation: a route through the doorways, the next move in words, and the voice agent's answers", async () => {
+  const { doorways, routeTo, nextMove } = await import("../core/route.mjs");
+  const { guideFor, navigation, direction, placeAt, ask } = await import("../core/guide.mjs");
+  const w = world(), cases = await openDay(w, fakeDecide), c = cases.find((x) => x.situation === "S01" && x.category === "broken"), g = guideFor(w, c);
+  const doors = doorways(g.figure);
+  assert.ok(doors.length >= 3 && doors.every((d) => d.width >= 0.6));
+  assert.ok(doors.some((d) => [d.a, d.b].includes("hallway")), "the hallway opens into rooms");
+  const t = g.next, bed = g.outline.rooms.find((r) => r.id === "bedroom"), from = placeAt(g, { room: "bedroom", heading_deg: 0 });
+  const route = routeTo(g.figure, [from.x, from.y], [t.x, t.y]);
+  assert.equal(route.rooms[0], "Bedroom"); assert.equal(route.rooms.at(-1), t.room);
+  assert.ok(route.points.length >= 3 && route.metres > 1, "it goes through at least one doorway");
+  const nav = navigation(g, from);
+  assert.match(nav.say, /^(Turn around\. )?Walk .* to the /);
+  assert.equal(nav.arrived, false); assert.ok(nav.steps >= 2);
+  assert.equal(direction(g, from), nav.say);
+  // no heading: no left or right is claimed
+  assert.doesNotMatch(navigation(g, { ...from, heading_deg: null }).say, /left|right|ahead|behind/);
+  // standing at the target: arrived, and the task itself is said
+  const there = placeAt(g, { pin: t.pin });
+  assert.equal(navigation(g, there).arrived, true);
+  assert.match(direction(g, there), /^You are there\. .*boiler/i);
+  // in the same room but not there yet: distance and side
+  const near = nextMove({ points: [[0, 0], [0, -3]], rooms: ["Bathroom"], metres: 3, doors: 0 }, { heading: 90, target: "The boiler" });
+  assert.equal(near.say, "The boiler is 3 metres to your left.");
+  // the voice agent answers from the route
+  const said = async (text, pos = from) => ask({ guide: g, position: pos, text, decide: fakeDecide });
+  assert.match((await said("how far is it?")).say, /^About \d+ metres, \d+ steps\.$/);
+  assert.match((await said("where am I?")).say, /^You are in the bedroom\. /);
+  assert.equal((await said("say that again")).say, nav.say);
+  const arrived = await said("ok I am there");
+  assert.equal(arrived.moveTo, t.pin); assert.match(arrived.say, /^Good\. /);
+  const lost = await said("I am lost, I cannot find it");
+  assert.equal(lost.look, true); assert.match(lost.say, /is in the bathroom/);
+  assert.equal((await said("I am in the kitchen")).room, true);
 });

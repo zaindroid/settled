@@ -12,7 +12,7 @@ export function mountMap(box, outline, { onTap = null, height = 300 } = {}) {
   const canvas = el("canvas", { class: "map", role: "img", "aria-label": "Map of the house with the rooms and where you are" });
   box.replaceChildren(canvas);
   const pen = canvas.getContext("2d");
-  let pins = [], position = null, trail = [], scale = 1, ox = 0, oy = 0;
+  let pins = [], position = null, route = null, trail = [], scale = 1, ox = 0, oy = 0;
 
   function fit() {
     const wide = Math.max(200, box.clientWidth || 320), ratio = window.devicePixelRatio || 1;
@@ -97,6 +97,12 @@ export function mountMap(box, outline, { onTap = null, height = 300 } = {}) {
       pen.setLineDash([2, 6]); pen.lineCap = "round"; pen.strokeStyle = "rgba(11,11,13,.45)"; pen.lineWidth = 2.5; pen.stroke(); pen.setLineDash([]);
     }
     for (const p of pins) pin(p);
+    if (route) { // the way to walk: a dashed line through the doorways, with an arrow head at the end
+      pen.beginPath(); route.forEach(([x, y], k) => (k ? pen.lineTo(X(x), Y(y)) : pen.moveTo(X(x), Y(y))));
+      pen.setLineDash([8, 6]); pen.strokeStyle = "#16181D"; pen.lineWidth = 3; pen.lineJoin = "round"; pen.stroke(); pen.setLineDash([]);
+      const [ax, ay] = route.at(-2), [bx, by] = route.at(-1), ang = Math.atan2(Y(by) - Y(ay), X(bx) - X(ax));
+      pen.beginPath(); pen.moveTo(X(bx), Y(by)); pen.lineTo(X(bx) - 12 * Math.cos(ang - 0.45), Y(by) - 12 * Math.sin(ang - 0.45)); pen.lineTo(X(bx) - 12 * Math.cos(ang + 0.45), Y(by) - 12 * Math.sin(ang + 0.45)); pen.closePath(); pen.fillStyle = "#16181D"; pen.fill();
+    }
     if (position) me(position);
   }
 
@@ -111,6 +117,7 @@ export function mountMap(box, outline, { onTap = null, height = 300 } = {}) {
   draw();
   return {
     setPins(list) { pins = list || []; draw(); },
+    setRoute(points) { const next = points && points.length > 1 ? points : null; if (JSON.stringify(next) === JSON.stringify(route)) return; route = next; draw(); },
     setPosition(next, nextTrail) { position = next && !next.cleared ? next : null; if (nextTrail) trail = nextTrail; else if (position) { const last = trail.at(-1); if (!last || Math.hypot(last[0] - position.x, last[1] - position.y) >= 0.15) trail = [...trail.slice(-239), [position.x, position.y]]; } else trail = []; draw(); },
     placeOf, redraw: draw, stop: () => watch.disconnect(),
   };

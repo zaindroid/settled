@@ -23,7 +23,7 @@ import { createSpeaker } from "./core/speak.mjs";
 import { createWhatsApp, signedByVonage, sameSecret, sameNumber } from "./core/whatsapp.mjs";
 import { createGenerator } from "./core/generate.mjs";
 import { createWriter } from "./core/write.mjs";
-import { guideFor, direction, placeAt, roomSaid, checkPhoto } from "./core/guide.mjs";
+import { guideFor, direction, navigation, ask, placeAt, roomSaid, checkPhoto } from "./core/guide.mjs";
 import { createPositions } from "./core/position.mjs";
 import { createSms, createVerify, createPasses } from "./core/vonage.mjs";
 import { people, guestView, ownerView, ownerAnswers, fieldView, ownerOf, staysOf } from "./core/views.mjs";
@@ -340,13 +340,13 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         return send(res, 200, board(w, cases));
       }
       // ---- the on-site guide: where to go in the flat, what to do there, and the photo that proves it ----
-      const g = url.pathname.match(/^\/api\/cases\/(C\d{2,3}|S\d{2}|F\d{2,4})\/(guide|speak|twin|see|tag|position|position\/events|fix\/result|guide\/([a-z0-9-]{1,40})\/(photo|done))$/);
+      const g = url.pathname.match(/^\/api\/cases\/(C\d{2,3}|S\d{2}|F\d{2,4})\/(guide|ask|speak|twin|see|tag|position|position\/events|fix\/result|guide\/([a-z0-9-]{1,40})\/(photo|done))$/);
       if (g) {
         live ||= start(); const { w, cases } = await live, c = caseOf(cases, g[1]);
         if (!c) return send(res, 404, { error: "Unknown case." });
         if (!caseFor(me, w, c)) return deny(res);
         const state = (guideState[c.id] ||= {}), marks = () => [...landmarks.list(c.unit), ...spotMarks(w, c.unit, homes.get(w, c.unit), plans.get(c.unit)?.figure || null)], figureOf = () => plans.get(c.unit)?.figure || null, guide = guideFor(w, c, state, marks(), figureOf()), where = () => positions.get(c.id).last;
-        const view = () => { const { figure, ...rest } = guideFor(w, c, state, marks(), figureOf()); return { ...rest, plan: plans.get(c.unit)?.source || "schematic", unitId: c.unit, title: c.title, category: c.category, guest: c.guest, language: c.language, position: where(), say: direction(guideFor(w, c, state, marks(), figureOf()), where()) }; };
+        const view = () => { const { figure, ...rest } = guideFor(w, c, state, marks(), figureOf()); return { ...rest, plan: plans.get(c.unit)?.source || "schematic", unitId: c.unit, title: c.title, category: c.category, guest: c.guest, language: c.language, position: where(), route: (() => { const n = navigation(guideFor(w, c, state, marks(), figureOf()), where()); return n ? { points: n.points, metres: n.metres, steps: n.steps, turn: n.turn, arrived: n.arrived, rooms: n.rooms } : null; })(), say: direction(guideFor(w, c, state, marks(), figureOf()), where()) }; };
         const viewL = async () => { const v = view(); return { ...v, ...(await sayIn(w, c, guide, v.say)) }; };
         if (g[2] === "guide" && req.method === "GET") return send(res, 200, await viewL());
         if (g[2] === "twin" && req.method === "GET") { // the flat in 3D, as its own page for a frame; pins and the live position are sent to it by the host page
@@ -364,6 +364,15 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
           res.writeHead(200, { ...SECURITY, "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
           const push = async (p) => { const now = guideFor(w, c, state, marks(), figureOf()), told = await sayIn(w, c, now, direction(now, p)); if (!res.writableEnded) res.write(`data: ${JSON.stringify({ position: p, ...told })}\n\n`); };
           push(where()); const stop = positions.subscribe(c.id, push); req.on("close", stop); return;
+        }
+        if (g[2] === "ask" && req.method === "POST") { // the voice agent: something said while being guided
+          const data = await body(req), text = String(data.text || "").trim().slice(0, 300);
+          if (!text) return send(res, 400, { error: "Nothing was said." });
+          const now = guideFor(w, c, state, marks(), figureOf()), a = await ask({ guide: now, position: where(), text, decide });
+          if (a.moveTo) { const p = placeAt(now, { pin: a.moveTo, source: "tap" }); if (p) positions.set(c.id, { ...p, heading_deg: where()?.heading_deg ?? null, reason: `said: "${text.slice(0, 60)}"` }); }
+          if (a.room) { const heard = await roomSaid({ guide: now, text, decide }); if (heard) { const p = placeAt(now, { room: heard.room, source: "tap" }); if (p) positions.set(c.id, { ...p, reason: `heard: "${text.slice(0, 60)}"` }); } const v = await viewL(); return send(res, 200, { ...v, intent: "room", heard: !!heard, answer: heard ? v.say : "I could not tell the room from that. Which room are you in?" }); }
+          const told = await sayIn(w, c, now, a.say), v = await viewL();
+          return send(res, 200, { ...v, intent: a.intent, look: !!a.look, answer: told.say || a.say, ...(told.say ? { say: told.say, sayLanguage: told.sayLanguage } : {}) });
         }
         if (g[2] === "see" && req.method === "POST") { // one frame of the live camera
           const buf = await raw(req, 2 * 1024 * 1024), mime = sniff(buf);

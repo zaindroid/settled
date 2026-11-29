@@ -4,6 +4,7 @@
 import { unit, reservation, conversationOf, lines } from "./world.mjs";
 import { pinsOf } from "./place.mjs";
 import { locate, outlineOf } from "./position.mjs";
+import { routeTo, nextMove } from "./route.mjs";
 
 const knowledgeFor = (w, re) => w.knowledge.find((k) => re.test(k.latestRevision?.title || ""))?.latestRevision || null;
 const firstSteps = (md, n = 2) => String(md || "").replace(/\*\*|__|`/g, "").split(/\n+/).map((l) => l.replace(/^[-*#\d.\s]+/, "").trim()).filter((l) => l.length > 12).slice(0, n).join(" ");
@@ -56,15 +57,43 @@ export function guideFor(w, c, state = {}, marks = [], figure = null) {
 }
 
 /** Where someone is, said in words relative to the next task: same room, or which room to go to. */
+/** The walking route to the next task from where the person is, with the sentence for this moment. Null without a position or a task. */
+export function navigation(guide, position) {
+  const t = guide.next;
+  if (!t || !position || !guide.figure) return null;
+  const route = routeTo(guide.figure, [position.x, position.y], [t.x, t.y]);
+  const move = nextMove(route, { heading: position.heading_deg, target: `The ${t.pinName.toLowerCase()}` });
+  return route && move ? { ...move, points: route.points, rooms: route.rooms, steps: Math.max(1, Math.round(route.metres / 0.7)) } : null;
+}
+
+/** What to say now: the next move on the way, and what to do once there. */
 export function direction(guide, position) {
   const t = guide.next;
   if (!t) return guide.category === "fix" ? "Did it work? Say: it works, or: still not working." : guide.category === "find" ? "You found it." : "Everything here is done. Thank you.";
   if (!position) return /^go to/i.test(t.say) ? t.say : `Go to the ${t.room.toLowerCase()}. ${t.say}`;
-  const d = Math.hypot(position.x - t.x, position.y - t.y);
-  if (position.roomName && position.roomName !== t.room) return `You are in the ${position.roomName.toLowerCase()}. Go to the ${t.room.toLowerCase()}.`;
-  let side = "";
-  if (position.heading_deg != null && d > 0.8) { const bearing = (Math.atan2(t.x - position.x, -(t.y - position.y)) * 180 / Math.PI + 360) % 360, turn = ((bearing - position.heading_deg + 540) % 360) - 180; side = Math.abs(turn) < 30 ? " straight ahead" : Math.abs(turn) > 150 ? " behind you" : turn > 0 ? " to your right" : " to your left"; }
-  return d > 0.8 ? `${t.pinName} is about ${Math.max(1, Math.round(d))} metre${Math.round(d) > 1 ? "s" : ""}${side}. ${t.say}` : t.say;
+  const nav = navigation(guide, position);
+  if (!nav) return t.say;
+  return nav.arrived ? `${nav.say} ${t.say.replace(/^Go to the [^.]+\.\s*/i, "")}` : nav.say;
+}
+
+/**
+ * The voice agent while someone is being guided. What they said is one of a few things; the answer is built
+ * from the route, never made up: where they are, how far it is, the instruction again, "I am there", "I am lost".
+ */
+export async function ask({ guide, position, text, decide }) {
+  const a = await decide([{ type: "text", text: `Someone is being guided through a flat to: ${guide.next?.pinName || "nothing"}. They say: "${String(text).slice(0, 300)}"` }], { want: { type: "choice", instructions: "What does the person want or tell?", criteria: {
+    where: "They ask where they are.", far: "They ask how far it is or how long it takes.", repeat: "They ask to hear the instruction again or what to do next.", there: "They say they arrived, see it, found it or are standing in front of it.",
+    lost: "They say they are lost, cannot find it or do not see it.", room: "They say which room they are in or what they see around them.", other: "Something else." } } }, { pass: "ask" });
+  const [want, p] = Object.entries(a.want?.probabilities || {}).sort((x, y) => y[1] - x[1])[0] || ["other", 0], t = guide.next, nav = navigation(guide, position);
+  const intent = p >= 0.5 ? want : "other";
+  if (!t) return { intent, say: direction(guide, position) };
+  if (intent === "there") return { intent, say: `Good. ${t.say}`, moveTo: t.pin };
+  if (intent === "far" && nav?.arrived) return { intent, say: "You are there." };
+  if (intent === "far") return { intent, say: nav ? `About ${Math.max(1, Math.round(nav.metres))} metre${Math.round(nav.metres) > 1 ? "s" : ""}, ${nav.steps} step${nav.steps > 1 ? "s" : ""}.` : `It is in the ${t.room.toLowerCase()}.` };
+  if (intent === "where") return { intent, say: position?.roomName ? `You are in the ${position.roomName.toLowerCase()}.${nav ? ` ${nav.say}` : ""}` : "I do not know yet. Point the camera into the room, or tell me the room." };
+  if (intent === "lost") return { intent, say: `No problem. The ${t.pinName.toLowerCase()} is in the ${t.room.toLowerCase()}${t.where && t.where.toLowerCase() !== t.room.toLowerCase() ? `, ${t.where.toLowerCase()}` : ""}. Hold the phone up and turn slowly, I will find you.`, look: true };
+  if (intent === "room") return { intent, room: true, say: "" };
+  return { intent: intent === "repeat" ? "repeat" : "other", say: direction(guide, position) };
 }
 
 /** Puts a position on the plan from a tap, from a room that was said, or from the pin of a photo. */

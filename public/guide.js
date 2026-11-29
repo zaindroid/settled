@@ -16,6 +16,7 @@ let guide = null, map = null, position = null, heading = null, following = false
 
 function show(g) {
   tellNative(g);
+  queueMicrotask(() => map?.setRoute(g.route?.points || null));
   guide = g; position = g.position || position;
   $("flat").textContent = g.unit; $("what").textContent = g.title;
   $("now").textContent = g.say;
@@ -98,7 +99,8 @@ document.addEventListener("pointerdown", unlock, { once: true, capture: true });
 $("sayForm").addEventListener("submit", async (e) => {
   e.preventDefault(); const text = $("said").value.trim(); if (!text) return;
   $("said").value = "";
-  try { const g = await api(`${path}/position`, { method: "POST", json: { said: text } }); show(g); if (!g.heard) $("where").textContent = "I could not tell the room from that. Tap the plan or pick the room."; else announce(true); } catch (err) { $("where").textContent = err.message; }
+  // anything said while being guided goes to the voice agent: where am I, how far, I am there, I am lost, or a room
+  try { const g = await api(`${path}/ask`, { method: "POST", json: { text } }); show(g); if (g.answer) $("now").textContent = g.answer; announce(true); } catch (err) { $("where").textContent = err.message; }
 });
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 $("talk").hidden = !Recognition;
