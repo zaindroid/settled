@@ -33,6 +33,7 @@ import { scanFigure, SCAN_MAX } from "./core/scan.mjs";
 import { nodeVectoriser } from "./core/vector.mjs";
 import { svgPolygons, findRooms, planFigure } from "./twin/plan.mjs";
 import { buildTwin } from "./twin/build-twin.mjs";
+import { walled } from "./twin/walls.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ttf": "font/ttf" };
@@ -194,7 +195,7 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         const viewL = async () => { const v = view(); return { ...v, ...(await sayIn(w, c, guide, v.say)) }; };
         if (g[2] === "guide" && req.method === "GET") return send(res, 200, await viewL());
         if (g[2] === "twin" && req.method === "GET") { // the flat in 3D, as its own page for a frame; pins and the live position are sent to it by the host page
-          const { html, scripts } = await buildTwin(guide.figure, { labels: true });
+          const { html, scripts } = await buildTwin(walled(guide.figure), { labels: true });
           const allow = scripts.map((code) => `'sha256-${createHash("sha256").update(code).digest("base64")}'`).join(" "), { "x-frame-options": _, ...headers } = SECURITY;
           res.writeHead(200, { ...headers, "content-type": TYPES[".html"], "cache-control": "no-store", "content-security-policy": `default-src 'none'; script-src ${allow}; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'` });
           return res.end(html);

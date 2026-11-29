@@ -244,3 +244,21 @@ test("the score names what is right, wrong, missing and extra against the answer
   assert.equal(Object.keys(answers.situations).length, 14);
   for (const s of Object.values(answers.situations)) for (const c of s.cases) { assert.ok(w.units.some((u) => u.name === c.unit), c.unit); assert.ok(PLAYS[c.kind], c.kind); }
 });
+
+test("the 3D view: walls round every room, a door between rooms that touch, the front door outside, furniture by room", async () => {
+  const { walled, shared } = await import("../twin/walls.mjs");
+  const { schematic } = await import("../core/place.mjs");
+  const { buildTwin } = await import("../twin/build-twin.mjs");
+  assert.deepEqual(shared([[0, 0], [4, 0]], [[3, 0.3], [1, 0.3]]), [1, 3]);          // a wall's thickness apart still counts as touching
+  assert.equal(shared([[0, 0], [4, 0]], [[0, 2], [4, 2]]), null);
+  const w = world(), u = w.units.find((x) => x.name === "Lindenhof Loft 31"), flat = schematic(u), f = walled(flat);
+  assert.ok(!f.parts.some((p) => p.id === "base"), "no outline label over the rooms");
+  for (const p of f.parts) assert.ok(p.solids.filter((s) => s.look === "wall").length >= 4, `${p.name} has walls`);
+  const hall = f.parts.find((p) => p.name === "Hallway"), length = (s) => { const [a, b] = s.points; return Math.hypot(b[0] - a[0], b[1] - a[1]); };
+  const hallWall = hall.solids.filter((s) => s.look === "wall").reduce((n, s) => n + length(s), 0), around = 2 * (flat.parts.find((p) => p.id === "hallway").solids[0].points[2][0] + 1.5);
+  assert.ok(hallWall < around - 2, "the hallway has door gaps, the front door among them");
+  assert.ok(f.parts.find((p) => p.name === "Bedroom").solids.some((s) => s.shape === "box" && s.h === 0.45), "a bed in the bedroom");
+  for (const p of f.parts) for (const s of p.solids.filter((x) => x.shape === "box")) assert.ok(s.z + s.h <= f.defaults.wallHeight + 0.1, `${p.name}: furniture stays below the walls`);
+  assert.deepEqual(flat.parts.find((p) => p.id === "bathroom").solids.length, 1, "the flat plan itself is not changed");
+  await buildTwin(f);                                                                  // the kit accepts it
+});

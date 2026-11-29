@@ -69,13 +69,21 @@ function caseView(b, id) {
       el("section", { class: "col" }, el("h2", { text: "The path to settled" }), el("div", { class: "path" }, c.steps.map((s) => s.kind === "proof"
         ? el("div", { class: "stp proof", "data-s": s.state }, el("span", { class: "k", text: s.state === "done" ? "Proof" : "Proof still missing" }), el("span", { class: "n", text: s.text }), s.note ? el("div", { class: "d", text: s.note }) : null)
         : el("div", { class: "stp", "data-s": s.state }, el("span", { class: "n", text: s.text }), el("span", { class: "o", text: s.team }), s.note ? el("div", { class: "d", text: s.note }) : null)))),
-      el("section", { class: "col" }, el("h2", { text: "The flat" }), el("iframe", { class: "twin", id: "twin", title: `3D model of ${c.unit}`, src: `api/cases/${encodeURIComponent(c.id)}/twin` }), el("p", { class: "quiet", id: "where", text: "" }),
+      el("section", { class: "col" }, el("h2", { text: "The flat" }), el("iframe", { class: "twin", id: "twin", title: `3D model of ${c.unit}`, src: `api/cases/${encodeURIComponent(c.id)}/twin`, onload: (e) => dressTwin(e.currentTarget, c.id) }), el("p", { class: "quiet", id: "where", text: "" }),
         el("a", { class: "btn", href: `guide.html?case=${encodeURIComponent(c.id)}`, text: "Open the on-site guide" }), facts)),
   ].flat(Infinity).filter(Boolean));
   if (twin.id !== c.id) { closeTwin(); twin.id = c.id; twin.events = new EventSource(`api/cases/${encodeURIComponent(c.id)}/position/events`);
     twin.events.onmessage = (m) => { try { const p = JSON.parse(m.data).position; if (!p) return; $("where").textContent = p.roomName ? `Someone is on site, in the ${p.roomName.toLowerCase()}${p.reason ? ` (${p.reason})` : ""}.` : ""; $("twin")?.contentWindow?.postMessage({ type: "figure.call", name: "set_marker", args: { x: p.x, y: p.y, heading_deg: p.heading_deg ?? undefined, label: "On site" } }, location.origin); } catch { /* keeps the last dot */ } }; }
 }
 function closeTwin() { twin.events?.close(); twin = { id: null, events: null }; }
+// the model only draws the flat: the pins of the case and where someone is come from the guide, once it has loaded
+async function dressTwin(frame, id) {
+  try {
+    const g = await api(`api/cases/${encodeURIComponent(id)}/guide`), call = (name, args) => frame.contentWindow?.postMessage({ type: "figure.call", name, args }, location.origin);
+    call("set_pins", { pins: g.pins.map((p) => ({ id: p.id, x: p.x, y: p.y, z: 0.4, label: p.name, kind: g.next && p.id === g.next.pin ? "open" : g.tasks.some((t) => t.pin === p.id && t.done) ? "done" : "hazard" })) });
+    if (g.position) call("set_marker", { x: g.position.x, y: g.position.y, z: 0.4, ...(g.position.heading_deg != null ? { heading_deg: g.position.heading_deg } : {}), label: "On site" });
+  } catch { /* a case with no guide shows the flat without pins */ }
+}
 
 // ---------- which board, which view ----------
 function show() {

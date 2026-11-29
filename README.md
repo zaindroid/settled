@@ -71,6 +71,7 @@ the list of what the system actually did.
 | `core/cases.mjs` | Cases: open the day, work the steps, react to events, replay, the board |
 | `core/place.mjs` | A plan of each flat from its data, or its stored plan photo or scan; pins from equipment and check-in steps |
 | `core/scan.mjs`, `twin/plan.mjs`, `twin/build-twin.mjs`, `vendor/figure-kit` | A 3D scan or a plan photo to rooms; the flat as a 3D page with pins and the live position |
+| `twin/walls.mjs` | Any plan built up for the 3D view the way figure-kit draws rooms: floors, low walls, doors between rooms that touch, the front door, furniture by room |
 | `core/guide.mjs` | On-site tasks per case, directions from a position, the room that was said, the proof-photo check |
 | `core/see.mjs` | A camera frame to a place on the plan; tagged spots with reference photos |
 | `core/position.mjs`, `public/pose.js`, `public/map.js` | Position on the plan, steps and compass, the map |
