@@ -8,7 +8,7 @@ const WORDS = {
   broken: /boiler|F\.28|heating|radiator|shower is (ice )?cold|hot water|washing machine|rauchmelder|smoke detector|piept|defekt|getting colder|heater/i,
   wifi: /internet|wifi|fritz|router/i,
   not_clean: /trash bag|not made|towels|dirty/i,
-  noise: /noise|police|loud music/i,
+  noise: /noise|police|loud music|lärm|polizei/i,
   compensation: /compensation|refund|money back|% of my stay|get something back|pay for it/i,
   extend_stay: /stay one more|stay longer|extend|one more week/i,
   late_checkout: /bis 13 uhr|late check-?out|bleiben/i,

@@ -71,6 +71,11 @@ export function work(w, c, { autopilot = false } = {}) {
         changed = true;
       } else if (spec.kind === "reply") {
         summarise(c);
+        if (spec.all) { // one message per affected guest, each in their own chat
+          const told = [];
+          for (const id of c.reservations) { const r = reservation(w, id), one = { ...c, reservation: id, guest: guestName(r) }; send(w, one, say(spec.say, w, one)); c.timeline.push(...one.timeline.slice(c.timeline.length)); told.push(guestName(r)); }
+          done(c, s, `Told: ${told.join(", ")}.`); changed = true; continue;
+        }
         const text = say(spec.say, w, c);
         send(w, c, text); done(c, s, text); changed = true;
       }
@@ -120,6 +125,15 @@ const titleOf = (category, quote) => `${({ cannot_enter: "Cannot get in", broken
 
 function attach(w, cases, f, situationOf) {
   if (cases.some((c) => c.findingKeys?.includes(f.key))) return null;
+  if (f.kind === "mail") {
+    // the mail may explain a problem a guest already reported: say so on that case
+    const topic = /heiz|heating|warmwasser|hot water/i.test(f.mail.subject + f.mail.body) ? /heating|hot water|shower|cold|radiator|boiler/i : /l[aä]rm|noise|polizei/i.test(f.mail.subject + f.mail.body) ? /noise|police/i : null;
+    for (const c of cases) if (topic && f.units.includes(c.unit) && topic.test(c.title) && c.status !== "done") { c.facts.push({ text: `An unread mail explains this: "${f.mail.subject}" from ${f.mail.from}, received ${f.mail.receivedAt.slice(0, 16).replace("T", " ")}.${f.mail.from_ ? ` Planned ${f.mail.date || "today"} ${f.mail.from_} to ${f.mail.to_}.` : ""} Nobody told the guests.`, source: "emails" }); c.evidence.push(...f.evidence.map((e) => ({ about: "mail", ...e }))); c.explainedBy = f.mail.subject; if (c.category === "broken") c.building = true; }
+    const noise = /l[aä]rm|noise|polizei/i.test(f.mail.subject + f.mail.body);
+    const c = newCase(w, { category: noise ? "noise" : "notice", unitId: f.unit, reservationId: f.reservations[0], reservations: f.reservations, urgency: f.urgency, title: f.title, finding: f, situation: situationOf(f.reservations[0], f.unit) || w.situations.find((x) => (x.refs?.unitResourceIds || []).some((u) => f.units.includes(u)) && new RegExp(noise ? "noise|police" : "\\0", "i").test(x.title))?.id || null });
+    c.mail = f.mail; c.findingKeys = [f.key]; cases.push(c);
+    return c;
+  }
   if (f.kind === "waiting") { const c = cases.find((x) => x.reservation === f.reservations[0]); if (c) { c.waitedMinutes = f.waitedMinutes; (c.findingKeys ||= []).push(f.key); } return null; }
   const category = f.kind === "weak_lock" ? "weak_lock" : f.kind === "broken_equipment" ? "wrong_info" : f.category;
   const c = newCase(w, { category, unitId: f.unit, reservationId: f.reservations[f.reservations.length - 1], reservations: f.reservations, urgency: f.urgency, title: f.title, finding: f, situation: situationOf(f.reservations[0], f.unit) || situationOf(f.reservations[f.reservations.length - 1], f.unit), parent: f.parent || null });

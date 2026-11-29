@@ -120,4 +120,38 @@ export function sameBuildingLinks(w, cases) {
   return links;
 }
 
-export const scan = (w) => [...doubleBookings(w), ...weakLocks(w), ...brokenEquipment(w), ...waitingGuests(w)];
+/**
+ * Unread mail in the ops mailbox that is about a building or flat with guests in it or about to arrive.
+ * Mails name places in plain text, so the flat is found by its number, its part of the building and the
+ * names in the property notes. Mails that match no flat (an invoice) are left alone.
+ */
+export function unreadMails(w, { days = 4 } = {}) {
+  const out = [];
+  for (const m of w.emails.filter((e) => !e.read)) {
+    const text = `${m.from?.name || ""} ${m.subject} ${m.body}`, lower = text.toLowerCase();
+    const props = w.properties.filter((p) => p.layer === "property").filter((p) => {
+      const units = w.units.filter((u) => u.property === p.pmsId), notes = String(p.operationalInfo?.notes || "").toLowerCase();
+      const names = [...new Set(units.map((u) => u.name.split(" ")[0].toLowerCase()))];
+      const sender = String(m.from?.name || "").toLowerCase().split(/[\s(]/).filter((x) => x.length > 4 && !/hausverwaltung|gmbh/.test(x));
+      return names.some((n) => lower.includes(n.slice(0, 6))) || sender.some((x) => notes.includes(x));
+    });
+    if (props.length !== 1) continue;
+    let units = w.units.filter((u) => u.property === props[0].pmsId);
+    const byNumber = units.filter((u) => new RegExp(`\\b${String(u.profile?.unitNumber || "\0").replace(/[.]/g, "\\.")}\\b`, "i").test(m.subject + " " + m.body.slice(0, 400)) && /top|\./i.test(String(u.profile?.unitNumber)));
+    if (byNumber.length) units = byNumber;
+    else if (/vorderhaus|front building/i.test(text)) units = units.filter((u) => /front building/i.test(u.profile?.locationInBuilding || ""));
+    else if (/hinterhaus|back building/i.test(text)) units = units.filter((u) => /back building/i.test(u.profile?.locationInBuilding || ""));
+    const guests = units.flatMap((u) => bookingsOf(w, u.resourceId).filter((r) => inStay(w, r) || (arrives(r) > w.now && arrives(r) < w.now + days * 24 * H)));
+    if (!guests.length) continue;
+    const code = m.body.match(/code:?\s*([0-9]{3,8}[#*]?)/i)?.[1] || null, dates = [...m.body.matchAll(/(\d{2})\.(\d{2})\.(\d{4})/g)].map((d) => `${d[3]}-${d[2]}-${d[1]}`), times = m.body.match(/(\d{2}:\d{2})\s*(?:Uhr)?\s*bis\s*(?:ca\.\s*)?(\d{2}:\d{2})/i);
+    const due = dates.find((d) => d >= day(w.now)) || null;
+    out.push({ key: `mail:${m.id}`, kind: "mail", unit: (units.find((u) => bookingsOf(w, u.resourceId).some((r) => inStay(w, r))) || units[0]).resourceId, units: units.map((u) => u.resourceId), reservations: guests.map((r) => r.resourceId),
+      urgency: due && Date.parse(due) - w.now < 30 * H ? "high" : "medium", mail: { id: m.id, from: m.from?.name, subject: m.subject, body: m.body, receivedAt: m.receivedAt, code, date: due, from_: times?.[1] || null, to_: times?.[2] || null },
+      title: `Unread mail: ${m.subject}`,
+      why: `From ${m.from?.name}, received ${day(Date.parse(m.receivedAt)).slice(5)} ${hhmm(Date.parse(m.receivedAt))}, not read. It concerns ${units.map((u) => u.name).join(", ")}. Guests there: ${guests.map((r) => `${guestName(r)} (${inStay(w, r) ? "staying" : "arrives " + r.arrivalDate})`).join(", ")}.`,
+      evidence: [{ source: "emails", id: m.id, text: `${m.subject}: ${m.body.replace(/\s+/g, " ").slice(0, 220)}` }] });
+  }
+  return out;
+}
+
+export const scan = (w) => [...doubleBookings(w), ...weakLocks(w), ...brokenEquipment(w), ...unreadMails(w), ...waitingGuests(w)];

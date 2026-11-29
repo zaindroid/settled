@@ -37,7 +37,7 @@ test("the board at 10:00: cases from chats and from data, nothing closed without
   const w = world(), cases = await openDay(w, fakeDecide), b = board(w, cases);
   assert.ok(b.counts.open >= 12);
   assert.ok(b.counts.proactive >= 3, "found in the data before anyone wrote");
-  assert.equal(b.counts.done, 0);
+  assert.ok(b.cases.filter((c) => c.status === "done").every((c) => c.category === "notice"), "only notices are done at once: telling the guests is their proof");
   const heating = b.cases.find((c) => c.situation === "S01" && c.category === "broken");
   assert.equal(heating.urgency, "urgent");
   assert.ok(heating.steps.find((s) => s.id === "tech").note.includes("Haustechnik Kowalczyk"));
@@ -157,4 +157,25 @@ test("live camera: a frame places the person by tagged spot, landmark in view, o
   assert.equal(steady("c", byPin), null);         // one frame of another room: not yet
   assert.ok(steady("c", byPin));                  // second in a row: now it moves
   assert.ok(steady("c", byTag));                  // a tagged spot is believed at once
+});
+
+test("unread ops mail is tied to the flats and guests it concerns", async () => {
+  const { unreadMails } = await import("../core/findings.mjs");
+  const w = world(), mails = unreadMails(w);
+  assert.equal(mails.length, 3);                                  // the commission invoice matches no flat and is left alone
+  const heating = mails.find((m) => /Heizung/.test(m.title));
+  assert.deepEqual(heating.units.map((id) => w.units.find((u) => u.resourceId === id).name).sort(), ["Lindenhof Balcony 21", "Lindenhof Studio 11"]); // the front building only
+  assert.deepEqual([heating.mail.from_, heating.mail.to_], ["08:00", "16:00"]);
+  const code = mails.find((m) => /Türcode/.test(m.title));
+  assert.equal(code.mail.code, "8124#");
+  assert.match(code.why, /Carlos Medina/);
+  const noise = mails.find((m) => /Lärm/.test(m.title));
+  assert.equal(w.units.find((u) => u.resourceId === noise.unit).name, "Hofgarten Penthouse");
+  const cases = await openDay(w, fakeDecide);
+  const shower = cases.find((c) => c.situation === "S04");
+  assert.match(shower.explainedBy, /Wartungsarbeiten Heizung/);    // the cold shower is the announced maintenance nobody read
+  const notice = cases.find((c) => c.category === "notice" && /Türcode/.test(c.title));
+  assert.equal(notice.steps.find((s) => s.id === "tell").state, "done");
+  assert.ok(w.log.filter((x) => x.kind === "message" && /8124#/.test(x.text)).length >= 2, "every guest in the house got the new code");
+  assert.ok(cases.some((c) => c.category === "noise" && c.unitName === "Hofgarten Penthouse"));
 });

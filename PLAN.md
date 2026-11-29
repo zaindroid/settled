@@ -28,11 +28,15 @@ missing. Work in order. Each task ends with its check passing, `npm test` green 
 - `tools/score.mjs`: prints per situation right, wrong, missing, extra; writes `out/score.json`.
 - Check: the table prints for 14 situations.
 
-## 3. Emails and non-guest sources
+## 3. Emails
 
-- The ops mailbox (`emails.json`) is not read yet. Read each mail with the same closed questions, find the flat
-  it names in plain text, and open or update a case. S10 (noise complaint from the building) must appear at 10:00.
-- Check: S10 is on the board with the building's mail as evidence.
+- Unread ops mail is already tied to flats and guests in plain code (`unreadMails` in `core/findings.mjs`) and
+  opens a notice or a noise case. Run it with the real model and check the three mails of the pack: heating
+  maintenance in the front building (must explain S04 and warn Daniel, who arrives there tonight), the new
+  door code (Carlos and Henrik told before 1 December), the noise complaint (S10).
+- Mails that arrive during the replay (events of kind email) are only noted on their case today. Read them with
+  the same closed questions so an owner's answer can change the plan.
+- Check: all three are on the board at 10:00 with the mail as evidence.
 
 ## 4. Replies in the guest's language
 

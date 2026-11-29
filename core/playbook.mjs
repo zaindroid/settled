@@ -96,6 +96,7 @@ const SAY = {
   promise: (w, c) => `Hi ${first(c)}, you are right and I am sorry: you were promised an answer and did not get one. I have your stay in front of me now and will send you our offer today, before this evening.`,
   wrong_info: (w, c) => `Hi ${first(c)}, a correction before you arrive: ${c.findingTitle || "something in the flat is not working"}. I am sorry for the wrong answer earlier. I am arranging an alternative for you and will confirm it today.`,
   noise: (w, c) => `Hi ${first(c)}, the neighbours complained about noise last night and the police were called. Please keep the terrace quiet after 22:00 tonight and no more guests than booked. I have to pass a statement to the building, so tell me your side.`,
+  notice: (w, c) => { const m = c.mail || {}; return `Hi ${first(c)}, a notice from the building for your stay: "${m.subject || c.title}".${m.code ? ` The new door code is ${m.code}${m.date ? `, valid from ${m.date}` : ""}. The old one stops working then.` : ""}${m.from_ ? ` It is planned for ${m.date || "today"}, ${m.from_} to about ${m.to_}.` : ""} I will tell you at once if anything changes.`; },
   solved: (w, c) => `Hi ${first(c)}, glad to hear it. I am closing this now. If anything comes back, just answer here.`,
 };
 export const say = (key, w, c) => (SAY[key] || SAY.status)(w, c);
@@ -208,6 +209,10 @@ export const PLAYS = {
     reply("offer", "Guest offered one option, asked if they are happy to move", "move", ["approve"]),
     { id: "ops", text: "Cleanings of both flats corrected, new check-in details sent by hand", team: "ops", kind: "ask", role: "ops", after: ["approve"] },
     proof("Guest confirms the move. No answer is not a yes") ] },
+  notice: { topic: "notice", steps: [
+    { id: "who", text: "Everyone in the building who is affected", team: "system", kind: "check", check: "building" },
+    { ...reply("tell", "Every affected guest told before it happens", "notice", ["who"]), all: true },
+    proof("Every affected guest was told", "guest_told") ] },
   arrival: { topic: "arrival", steps: [ reply("answer", "Arrival question answered", "status"), proof("Guest is inside", "arrived") ] },
   wrong_info: { topic: "repair", steps: [
     reply("first", "Guest corrected before they find out", "wrong_info"),
