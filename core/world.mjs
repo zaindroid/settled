@@ -11,9 +11,15 @@ export const hhmm = (ms) => new Date(ms + 3600e3).toISOString().slice(11, 16);
 export const day = (ms) => new Date(ms + 3600e3).toISOString().slice(0, 10);
 const DEAD = new Set(["cancelled", "expired", "no_show"]);
 
-export function loadWorld(dir) {
+export function loadWorld(dir, extra = null) {
   const raw = {};
   for (const name of ["units", "properties", "reservations", "conversations", "knowledge", "people", "cleaning_and_repairs", "smart_locks", "emails", "situations", "_meta"]) raw[name] = read(dir, `${name}.json`);
+  // homes someone added in the app, on top of the demo pack; the pack itself is never changed
+  if (extra) {
+    if (extra.units?.length) raw.units = raw.units.concat(extra.units);
+    if (extra.reservations?.length) raw.reservations = raw.reservations.concat(extra.reservations);
+    if (extra.conversations?.length) raw.conversations = raw.conversations.concat(extra.conversations);
+  }
   return makeWorld(raw);
 }
 
@@ -27,7 +33,14 @@ export function makeWorld(raw) {
     log: [],      // what the system did: {at, kind, to, text, caseId}
     holds: [],    // flats held for a move: {unit, from, to, caseId}
   };
-  for (const u of w.units) { u.name = u.profile?.name || u.idReference; u.building = u.parent; u.property = String(u.parent).split(".").slice(0, 2).join("."); u.city = String(u.parent).split(".")[0] === "7001" ? "Berlin" : "Wien"; }
+  for (const u of w.units) {
+    u.name = u.profile?.name || u.idReference; u.building = u.building || u.parent;
+    u.property = String(u.building).split(".").slice(0, 2).join(".");
+    u.city = u.city || (String(u.parent).split(".")[0] === "7001" ? "Berlin" : "Wien");
+  }
+  // an owner who only exists because they added a home in the app still has to appear at the door
+  for (const u of w.units) if (u.added && u.owner && !w.people.some((p) => p.type === "Owner" && p.name === u.owner))
+    w.people.push({ type: "Owner", name: u.owner, description: `Owner of ${u.name}.`, attributes: { languages: ["en"] }, contacts: [], status: "active", added: true });
   return w;
 }
 
@@ -43,7 +56,7 @@ export function knowledgeFor(w, u) {
   return w.knowledge.filter((k) => (k.links || []).some((l) => ids.has(l.resourceId))).map((k) => ({ title: k.latestRevision?.title || "", text: String(k.latestRevision?.bodyMarkdown || ""), unit: (k.links || []).some((l) => l.resourceId === u.resourceId) }));
 }
 /** The property a flat belongs to, by name: "Lindenhof". */
-export const propertyName = (w, u) => w.properties.find((p) => p.pmsId === u.property)?.profile?.name || u.name.split(" ")[0];
+export const propertyName = (w, u) => u.propertyName || w.properties.find((p) => p.pmsId === u.property)?.profile?.name || u.name.split(" ")[0];
 export const arrives = (r) => local(r.arrivalDate, r.checkInTime || "15:00");
 export const leaves = (r) => local(r.departureDate, r.checkOutTime || "10:00");
 export const inStay = (w, r) => alive(r) && arrives(r) <= w.now && w.now < leaves(r);

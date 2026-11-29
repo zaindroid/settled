@@ -7,6 +7,7 @@ import { advance, createStepDetector, compassOf } from "./pose.js";
 
 const id = new URLSearchParams(location.search).get("case") || "";
 const path = `api/cases/${encodeURIComponent(id)}`;
+$("three").href = `${path}/twin`;   // the same flat as a 3D page, for anyone who wants to look around
 // back to the app the person came from (only a page of this app)
 const back = new URLSearchParams(location.search).get("back") || "";
 if (/^(guest|owner|setup|field|desk)\.html(\?[\w=&%.-]*)?$/.test(back)) $("back").href = back;
@@ -26,7 +27,7 @@ function show(g) {
     $("rooms").replaceChildren(...g.outline.rooms.map((r) => el("button", { class: "chip", type: "button", "data-room": r.id, text: r.name, onclick: () => move({ room: r.id, source: "room" }) })));
     $("planNote").textContent = g.schematic ? "This plan is drawn from the flat's room list and area. It shows the right rooms, not exact walls." : "";
   }
-  map.setPins(g.pins.map((p) => ({ x: p.x, y: p.y, kind: t && p.id === t.pin ? "open" : g.tasks.some((k) => k.pin === p.id && k.done) ? "done" : "hazard" })).concat(g.tasks.filter((k) => !g.pins.some((p) => p.id === k.pin)).map((k) => ({ x: k.x, y: k.y, kind: k.done ? "done" : k === t ? "open" : "hazard" }))));
+  map.setPins(g.pins.map((p) => ({ name: p.name, x: p.x, y: p.y, kind: t && p.id === t.pin ? "open" : g.tasks.some((k) => k.pin === p.id && k.done) ? "done" : "hazard" })).concat(g.tasks.filter((k) => !g.pins.some((p) => p.id === k.pin)).map((k) => ({ name: k.pinName, x: k.x, y: k.y, kind: k.done ? "done" : k === t ? "open" : "hazard" }))));
   map.setPosition(position);
   for (const chip of $("rooms").children) chip.dataset.on = position?.room === chip.dataset.room ? "1" : "";
   $("where").textContent = position?.roomName ? `You are in: ${position.roomName}.` : "Tap the plan where you are, or tell me the room.";

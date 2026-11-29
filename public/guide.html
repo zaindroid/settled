@@ -28,11 +28,12 @@
     <form class="field" id="tagForm" hidden><input id="tagName" type="text" placeholder="Tag this spot: fuse box, water stop…" autocomplete="off" maxlength="60"><button class="btn quiet" type="submit">Tag</button></form>
   </section>
   <section class="card plan">
+    <div class="legend" aria-hidden="true"><span><i class="k you"></i>you</span><span><i class="k next"></i>next</span><span><i class="k done"></i>done</span></div>
     <div id="map"></div>
     <p class="where" id="where">Tap the plan where you are, or tell me the room.</p>
     <div class="row" id="rooms"></div>
     <form class="field" id="sayForm"><input id="said" type="text" placeholder="Say where you are: I am in the bathroom" autocomplete="off" maxlength="200"><button class="btn quiet" type="submit">Tell</button></form>
-    <div class="row"><button class="btn quiet" id="follow" type="button">Follow my steps</button></div>
+    <div class="row"><button class="btn quiet" id="follow" type="button">Follow my steps</button><a class="btn quiet" id="three" href="#" target="_blank" rel="noopener">3D view</a></div>
     <p class="note" id="planNote"></p>
   </section>
   <section class="card steps"><div id="tasks"></div></section>

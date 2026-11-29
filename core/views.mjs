@@ -8,7 +8,7 @@ import { party } from "./playbook.mjs";
 import { guideFor } from "./guide.mjs";
 import { work } from "./cases.mjs";
 
-const ownerOf = (w, u) => (w.people.find((p) => p.type === "Owner" && new RegExp(u.name.split(" ")[0], "i").test(p.description || "")) || {}).name || null;
+const ownerOf = (w, u) => u.owner || (w.people.find((p) => p.type === "Owner" && new RegExp(u.name.split(" ")[0], "i").test(p.description || "")) || {}).name || null;
 const short = (c) => ({ id: c.id, title: c.title, urgency: c.urgency, status: c.status, verdict: c.verdict, unit: c.unitName });
 
 /** Everyone who can open the app, for the sign-in screen. */
@@ -50,8 +50,8 @@ export function ownerView(w, cases, name) {
   const ids = new Set(flats.map((u) => u.resourceId)), mine = cases.filter((c) => ids.has(c.unit));
   const asks = mine.flatMap((c) => c.steps.filter((s) => s.kind === "ask" && s.spec?.role === "owner" && s.state === "waiting").map((s) => ({ case: c.id, step: s.id, flat: c.unitName, title: c.title, question: /replac/i.test(s.text) ? "Same fault again. Replace it as offered?" : c.unfit ? "Move the guest out and send in a specialist?" : "OK for us to go in and fix it?", why: c.facts.filter((f) => /offer|EUR|not the first|budget|owner/i.test(f.text)).map((f) => f.text).slice(-2), since: hhmm(s.at || w.now) })));
   return { owner: name, contact: w.people.find((p) => p.name === name)?.description || "",
-    flats: flats.map((u) => { const now = bookingsOf(w, u.resourceId).find((r) => inStay(w, r)), next = bookingsOf(w, u.resourceId).find((r) => arrives(r) > w.now), open = mine.filter((c) => c.unit === u.resourceId && c.status !== "done");
-      return { id: u.resourceId, name: u.name, where: u.profile?.locationInBuilding || "", guest: now ? `${guestName(now)}, until ${now.departureDate}` : null, next: next ? `${guestName(next)}, ${next.arrivalDate}` : null, state: open.some((c) => c.unfit) ? "not fit to let" : open.length ? "something is open" : "all fine", open: open.map(short),
+    flats: flats.map((u) => { const now = bookingsOf(w, u.resourceId).find((r) => inStay(w, r)), next = bookingsOf(w, u.resourceId).find((r) => arrives(r) > w.now), open = mine.filter((c) => c.unit === u.resourceId && c.status !== "done"), demo = w.reservations.find((r) => r.unitResourceId === u.resourceId && r.added && alive(r));
+      return { id: u.resourceId, name: u.name, added: !!u.added, where: u.profile?.locationInBuilding || "", guest: now ? `${guestName(now)}, until ${now.departureDate}` : null, next: next ? `${guestName(next)}, ${next.arrivalDate}` : null, demo: demo ? { id: demo.resourceId, guest: guestName(demo) } : null, state: open.some((c) => c.unfit) ? "not fit to let" : open.length ? "something is open" : "all fine", open: open.map(short),
         repairs: w.jobs.filter((j) => j.unitResourceId === u.resourceId && j.department === "maintenance").sort((a, b) => String(b.scheduledDate).localeCompare(String(a.scheduledDate))).slice(0, 4).map((j) => ({ name: j.name, status: j.statusName, date: j.scheduledDate, note: j.notes || "" })) }; }),
     asks, settled: mine.filter((c) => c.status === "done").map(short),
     log: mine.flatMap((c) => c.timeline.filter((t) => ["phone_call", "email", "technician_note", "decision", "proof", "conflict", "opened"].includes(t.kind)).map((t) => ({ at: t.at, time: hhmm(t.at), flat: c.unitName, text: `${t.kind === "opened" ? c.title : String(t.text).slice(0, 200)}` }))).sort((a, b) => b.at - a.at).slice(0, 14) };

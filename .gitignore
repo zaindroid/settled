@@ -4,3 +4,4 @@ node_modules/
 .cache/
 out/
 data/places/
+data/units.json

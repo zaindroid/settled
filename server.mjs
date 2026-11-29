@@ -12,7 +12,7 @@
 //   POST /api/cases/<id>/tag?name=&note=        tag the spot you are at with a name and a reference frame
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadWorld, at, reservation, guestName, inStay } from "./core/world.mjs";
@@ -29,6 +29,7 @@ import { people, guestView, ownerView, ownerAnswers, fieldView } from "./core/vi
 import { see, createLandmarks, createSteadier } from "./core/see.mjs";
 import { createPlans, roomsOf, schematic } from "./core/place.mjs";
 import { createHomes, spotMarks, spotsSaid, ticketText, ROLES, SUGGESTED } from "./core/home.mjs";
+import { createUnits } from "./core/units.mjs";
 import { outlineOf } from "./core/position.mjs";
 import { scanFigure, SCAN_MAX } from "./core/scan.mjs";
 import { nodeVectoriser } from "./core/vector.mjs";
@@ -40,13 +41,14 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ttf": "font/ttf" };
 const SECURITY = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "content-security-policy": "default-src 'self'; style-src 'self'; script-src 'self'; media-src 'self' blob: data:; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'" };
 
-export function createApp({ decide, write = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", whatsappGuest = "", vectorise = null, dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places"), outDir = join(ROOT, "out") }) {
+export function createApp({ decide, write = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", whatsappGuest = "", vectorise = null, dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places"), outDir = join(ROOT, "out"), unitsFile = join(ROOT, "data", "units.json") }) {
   let live = null, replays = new Map(), guideState = {};
+  const addedUnits = createUnits(unitsFile), worldNow = () => loadWorld(dataDir, addedUnits.all());
   const positions = createPositions(), landmarks = createLandmarks(placesDir), steady = createSteadier(), plans = createPlans(placesDir), homes = createHomes(placesDir), finds = new Map();
   const raw = (req, limit) => new Promise((done, fail) => { const chunks = []; let size = 0; req.on("data", (c) => { size += c.length; if (size > limit) { fail(Object.assign(new Error("too large"), { status: 413 })); req.destroy(); } else chunks.push(c); }); req.on("end", () => done(Buffer.concat(chunks))); req.on("error", fail); });
   const sniff = (b) => (b.length > 12 && b[0] === 0xff && b[1] === 0xd8 ? "image/jpeg" : b.length > 12 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? "image/png" : b.length > 12 && b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP" ? "image/webp" : null);
   // the live board. Every flat calls the people its owner set up (w.kitOf), and each call becomes a ticket.
-  const start = async () => { const w = loadWorld(dataDir); w.kitOf = (u) => homes.get(w, u); w.tickets = []; const cases = await openDay(w, decide, { autopilot: false, write }); await ticket(w, cases, 0); return { w, cases }; };
+  const start = async () => { const w = worldNow(); w.kitOf = (u) => homes.get(w, u); w.tickets = []; const cases = await openDay(w, decide, { autopilot: false, write }); await ticket(w, cases, 0); return { w, cases }; };
   /**
    * Tickets for every call or mail to a contact of a flat's kit since log entry `from`. A WhatsApp message goes
    * only to a contact the owner added and marked for WhatsApp: the numbers that come with the data pack are
@@ -74,7 +76,7 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
   const logLook = (entry) => { try { mkdirSync(outDir, { recursive: true }); appendFileSync(join(outDir, "see.jsonl"), JSON.stringify(entry) + "\n"); } catch { /* the log must never break a look */ } };
 
   const runReplay = (untilText) => {
-    if (!replays.has(untilText)) { const run = (async () => { const w = loadWorld(dataDir), cases = await openDay(w, decide, { autopilot: true, write }), first = board(w, cases); return { start: first, steps: await replay(w, cases, decide, { until: at(untilText), autopilot: true, write }) }; })(); run.catch(() => replays.delete(untilText)); replays.set(untilText, run); }
+    if (!replays.has(untilText)) { const run = (async () => { const w = worldNow(), cases = await openDay(w, decide, { autopilot: true, write }), first = board(w, cases); return { start: first, steps: await replay(w, cases, decide, { until: at(untilText), autopilot: true, write }) }; })(); run.catch(() => replays.delete(untilText)); replays.set(untilText, run); }
     return replays.get(untilText);
   };
   // "rooms=Bathroom,Bedroom,…": names for the rooms of a new plan, largest room first
@@ -111,6 +113,23 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
       if (url.pathname === "/api/health") return send(res, 200, { ok: true });
       if (url.pathname === "/api/board" && req.method === "GET") { live ||= start(); const { w, cases } = await live; return send(res, 200, board(w, cases)); }
       if (url.pathname === "/api/reset" && req.method === "POST") { live = start(); guideState = {}; const { w, cases } = await live; return send(res, 200, board(w, cases)); }
+      if (url.pathname === "/api/units" && req.method === "POST") { // a home someone adds in the app, with a demo stay if they want one
+        const data = await body(req, 16384), probe = worldNow();
+        let made;
+        try { made = addedUnits.add(data, probe.now); } catch (e) { return send(res, e.status || 400, { error: e.message }); }
+        live = start(); guideState = {}; replays = new Map();
+        const setup = `setup.html?unit=${encodeURIComponent(made.unit.resourceId)}&owner=${encodeURIComponent(made.unit.owner)}${made.reservation ? `&guest=${encodeURIComponent(made.reservation.resourceId)}` : ""}`;
+        return send(res, 201, { unit: made.unit.resourceId, owner: made.unit.owner, flat: made.unit.profile.name, setup, guest: made.reservation?.resourceId || null });
+      }
+      const drop = url.pathname.match(/^\/api\/units\/(unt-[a-f0-9]{6,20})$/);
+      if (drop && req.method === "DELETE") { // only a home added here; nothing from the demo pack
+        const removed = addedUnits.remove(drop[1]);
+        if (!removed) return send(res, 404, { error: "Only a home added in the app can be removed here." });
+        rmSync(join(placesDir, removed.resourceId), { recursive: true, force: true });
+        for (const [key, c] of finds) if (c.unit === removed.resourceId) finds.delete(key);
+        live = start(); guideState = {}; replays = new Map();
+        return send(res, 200, { removed: removed.resourceId });
+      }
       if (url.pathname === "/api/replay" && req.method === "GET") {
         const untilText = url.searchParams.get("until") || "2026-11-29T02:00:00+01:00", until = at(untilText);
         if (!Number.isFinite(until)) return send(res, 400, { error: "until must be a date and time." });
@@ -175,7 +194,8 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         live ||= start(); const { w, cases } = await live, u = w.units.find((x) => x.resourceId === hk[1]);
         if (!u) return send(res, 404, { error: "Unknown flat." });
         const figure = () => plans.get(u.resourceId)?.figure || null, kit = () => homes.get(w, u.resourceId);
-        const home = () => ({ unit: u.resourceId, flat: u.name, city: u.city, plan: plans.get(u.resourceId)?.source || "schematic", outline: outlineOf(figure() || schematic(u)), kit: kit(), marks: [...landmarks.list(u.resourceId).map(({ id, name, room, x, y, note }) => ({ id, name, room, x, y, note, tagged: true })), ...spotMarks(w, u.resourceId, kit(), figure())], roles: ROLES, suggested: SUGGESTED, tickets: w.tickets.filter((t) => t.unit === u.resourceId) });
+        const demo = w.reservations.find((r) => r.unitResourceId === u.resourceId && r.added);
+        const home = () => ({ unit: u.resourceId, flat: u.name, city: u.city, added: !!u.added, owner: u.owner || null, demo: demo ? { id: demo.resourceId, guest: guestName(demo) } : null, plan: plans.get(u.resourceId)?.source || "schematic", outline: outlineOf(figure() || schematic(u)), kit: kit(), marks: [...landmarks.list(u.resourceId).map(({ id, name, room, x, y, note }) => ({ id, name, room, x, y, note, tagged: true })), ...spotMarks(w, u.resourceId, kit(), figure())], roles: ROLES, suggested: SUGGESTED, tickets: w.tickets.filter((t) => t.unit === u.resourceId) });
         if (hk[2] === "home" && req.method === "GET" && url.searchParams.get("for") === "guest") { // a renter sees the spots, never the contacts
           const placed = new Set(spotMarks(w, u.resourceId, kit(), figure()).map((m) => m.id));
           return send(res, 200, { flat: u.name, spots: [...kit().spots.map(({ id, name, where, note }) => ({ id, name, where, note, guide: placed.has(id) })), ...landmarks.list(u.resourceId).map(({ id, name, note }) => ({ id, name, where: "", note: note || "", guide: true }))] });

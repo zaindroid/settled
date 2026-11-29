@@ -301,3 +301,26 @@ test("the home kit: filled from the listing, edited by the owner, found by the r
   assert.ok(homes.removeSpot(w, loft, water.id));
   assert.ok(!homes.get(w, loft).spots.some((s) => s.id === water.id));
 });
+
+test("a home added in the app: its own city, owner and demo stay, and it can be removed again", async () => {
+  const { createUnits } = await import("../core/units.mjs");
+  const { ownerView, people } = await import("../core/views.mjs");
+  const { schematic } = await import("../core/place.mjs");
+  const { mkdtempSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  const store = createUnits(join(mkdtempSync(join(tmpdir(), "units-")), "units.json"));
+  const made = store.add({ owner: "Zain", name: "Test Loft 7", city: "Berlin", area: 64, rooms: "Living room, Bedroom, Kitchen, Bathroom", ssid: "TestNet", password: "Kastanie-9999", heating: "Radiators", demo: true }, at("2026-11-29T02:00:00+01:00"));
+  assert.match(made.unit.resourceId, /^unt-[a-f0-9]{12}$/);
+  assert.ok(made.reservation && made.conversation, "a demo guest stays in it");
+  const w = loadWorld("data/arbio", store.all()), u = w.units.find((x) => x.resourceId === made.unit.resourceId);
+  assert.equal(u.city, "Berlin");
+  assert.equal(u.owner, "Zain");
+  assert.ok(schematic(u).parts.some((p) => p.name === "Bedroom"), "its rooms become a plan");
+  const cases = await openDay(w, fakeDecide), view = ownerView(w, cases, "Zain");
+  assert.equal(view.flats.length, 1, "the new owner sees their one flat");
+  assert.equal(view.flats[0].name, "Test Loft 7");
+  assert.equal(view.flats[0].demo.guest, "Demo Guest");
+  assert.ok(people(w).owners.some((o) => o.name === "Zain" && o.flats.includes("Test Loft 7")), "they appear at the sign-in door");
+  assert.ok(people(w).guests.some((g) => g.flat === "Test Loft 7"), "the demo guest can open the renter app");
+  assert.equal(store.remove(made.unit.resourceId).resourceId, made.unit.resourceId);
+  assert.equal(loadWorld("data/arbio", store.all()).units.some((x) => x.resourceId === made.unit.resourceId), false, "removing it takes it out of the world");
+});

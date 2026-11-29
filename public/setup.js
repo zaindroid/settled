@@ -62,11 +62,23 @@ function contacts() {
   ];
 }
 
+async function removeHome() {
+  if (!confirm(`Remove ${h.flat}? Its spots, plan and demo stay go too.`)) return;
+  busy = true;
+  try { await api(`api/units/${encodeURIComponent(unit)}`, { method: "DELETE" }); location.href = owner ? `owner.html?name=${encodeURIComponent(owner)}` : "./"; }
+  catch (e) { toast(e.message); busy = false; }
+}
+
 function paint() {
   const tabs = [["model", "3D model"], ["spots", `Spots ${h.kit.spots.length}`], ["contacts", `Contacts ${h.kit.contacts.length}`]];
   $("view").replaceChildren(el("div", { class: "app wide" },
     el("h1", { class: "hi" }, "set up ", el("i", { class: "serif", text: h.flat.toLowerCase() })),
     el("p", { class: "sub", text: "Once. Then renters find things themselves, and the right person gets the ticket." }),
+    h.added || h.demo ? el("div", { class: "demo" },
+      h.added ? el("span", { class: "chip lime", text: "added in the app" }) : null,
+      h.owner ? el("span", { class: "chip", text: h.owner }) : null,
+      h.demo ? el("a", { class: "b ok", href: `guest.html?r=${encodeURIComponent(h.demo.id)}`, text: `Live demo as ${h.demo.guest} →` }) : null,
+      h.added ? el("button", { class: "b ghost", type: "button", text: "Remove this home", onclick: removeHome }) : null) : null,
     el("div", { class: "seg", role: "tablist" }, tabs.map(([k, label]) => el("button", { type: "button", role: "tab", "aria-selected": String(tab === k), class: tab === k ? "on" : "", text: label, onclick: () => { tab = k; paint(); } }))),
     ...({ model, spots, contacts }[tab]()).flat(Infinity).filter(Boolean)));
 }

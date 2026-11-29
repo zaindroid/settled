@@ -1,9 +1,12 @@
 // The plan of the house as a flat map on a canvas: rooms, pins, and where the person is.
+// Drawn like a white architectural plan on warm paper: hairline walls, soft shadows, one lime mark for
+// "you". No room is filled with a colour, so a traced plan or a scan reads the same as the schematic.
 // Tapping the map gives the place that was tapped, in metres on the plan.
 import { el } from "./dom.js";
 
-const FILL = ["#dfe8f7", "#dff0e2", "#f7efcf", "#f6dcd8", "#e3e7ee", "#ecebe4"];
-const PIN = { open: "#b3261e", done: "#17794a", hazard: "#8a5a00" };
+const PAPER = "#FBFAF6", INK = "#17171A", LABEL = "#8C897F", ACCENT = "#D4FF3A";
+const PIN = { open: { fill: "#17171A", ring: ACCENT }, done: { fill: "#4A9B78", ring: "#FFFFFF" }, hazard: { fill: "#B7B2A4", ring: "#FFFFFF" } };
+const FONT = "system-ui, -apple-system, Segoe UI, sans-serif";
 
 export function mountMap(box, outline, { onTap = null, height = 300 } = {}) {
   const canvas = el("canvas", { class: "map", role: "img", "aria-label": "Map of the house with the rooms and where you are" });
@@ -16,47 +19,85 @@ export function mountMap(box, outline, { onTap = null, height = 300 } = {}) {
     const high = Math.min(height, Math.max(140, wide * outline.depth / outline.width));
     canvas.width = Math.round(wide * ratio); canvas.height = Math.round(high * ratio);
     canvas.style.width = `${wide}px`; canvas.style.height = `${high}px`;
-    const pad = 10;
+    const pad = 18;
     scale = Math.min((wide - pad * 2) / outline.width, (high - pad * 2) / outline.depth);
     ox = (wide - outline.width * scale) / 2; oy = (high - outline.depth * scale) / 2;
     pen.setTransform(ratio, 0, 0, ratio, 0, 0);
     return [wide, high];
   }
   const X = (x) => ox + x * scale, Y = (y) => oy + y * scale;
+  const pathOf = (points) => { pen.beginPath(); points.forEach(([x, y], k) => (k ? pen.lineTo(X(x), Y(y)) : pen.moveTo(X(x), Y(y)))); pen.closePath(); };
+
+  function dots(wide, high) {
+    pen.fillStyle = "rgba(23,23,26,.05)";
+    for (let x = 13; x < wide; x += 23) for (let y = 13; y < high; y += 23) { pen.beginPath(); pen.arc(x, y, 0.7, 0, Math.PI * 2); pen.fill(); }
+  }
+
+  function label(room) {
+    const xs = room.points.map((p) => p[0]), ys = room.points.map((p) => p[1]), roomW = (Math.max(...xs) - Math.min(...xs)) * scale;
+    let size = Math.min(12, Math.max(9, Math.round(scale * 0.16))), text = room.name.toUpperCase();
+    do { pen.font = `600 ${size}px ${FONT}`; } while (pen.measureText(text).width > roomW - 14 && --size >= 7);
+    const active = position && position.room === room.id;
+    pen.textAlign = "center"; pen.textBaseline = "middle";
+    pen.fillStyle = active ? INK : LABEL;
+    pen.fillText(text, X(room.at[0]), Y(room.at[1]) - (room.size ? 5 : 0));
+    if (room.size && roomW > 54) { pen.font = `500 ${Math.max(8, size - 2)}px ${FONT}`; pen.fillStyle = active ? "rgba(23,23,26,.55)" : "rgba(140,137,127,.8)"; pen.fillText(room.size, X(room.at[0]), Y(room.at[1]) + size - 2); }
+  }
+
+  function pin(p) {
+    const px = X(p.x), py = Y(p.y), look = PIN[p.kind] || PIN.hazard, important = p.kind === "open";
+    pen.save(); pen.shadowColor = "rgba(23,23,26,.22)"; pen.shadowBlur = 5; pen.shadowOffsetY = 1.5;
+    pen.beginPath(); pen.arc(px, py, important ? 6.5 : 5.5, 0, Math.PI * 2); pen.fillStyle = look.fill; pen.fill(); pen.restore();
+    pen.beginPath(); pen.arc(px, py, important ? 6.5 : 5.5, 0, Math.PI * 2); pen.strokeStyle = look.ring; pen.lineWidth = important ? 2.5 : 2; pen.stroke();
+    if (important) { pen.beginPath(); pen.arc(px, py, 12.5, 0, Math.PI * 2); pen.strokeStyle = "rgba(212,255,58,.75)"; pen.lineWidth = 1.25; pen.stroke(); }
+    if (important && p.name) {
+      const ly = Math.max(11, py - 17);
+      pen.font = `600 10px ${FONT}`; pen.textAlign = "center"; pen.textBaseline = "middle";
+      pen.lineWidth = 3.5; pen.strokeStyle = "rgba(251,250,246,.92)"; pen.strokeText(p.name, px, ly);
+      pen.fillStyle = INK; pen.fillText(p.name, px, ly);
+    }
+  }
+
+  function me(p) {
+    const px = X(p.x), py = Y(p.y);
+    const glow = pen.createRadialGradient(px, py, 0, px, py, 27);
+    glow.addColorStop(0, "rgba(212,255,58,.32)"); glow.addColorStop(1, "rgba(212,255,58,0)");
+    pen.beginPath(); pen.arc(px, py, 27, 0, Math.PI * 2); pen.fillStyle = glow; pen.fill();
+    if (p.heading_deg != null) { // north is the back of the plan, the top of the map
+      const h = p.heading_deg * Math.PI / 180;
+      pen.beginPath(); pen.moveTo(px, py); pen.arc(px, py, 34, h - Math.PI / 2 - 0.42, h - Math.PI / 2 + 0.42); pen.closePath();
+      pen.fillStyle = "rgba(23,23,26,.10)"; pen.fill();
+    }
+    pen.save(); pen.shadowColor = "rgba(23,23,26,.25)"; pen.shadowBlur = 7; pen.shadowOffsetY = 1.5;
+    pen.beginPath(); pen.arc(px, py, 7.5, 0, Math.PI * 2); pen.fillStyle = ACCENT; pen.fill(); pen.restore();
+    pen.beginPath(); pen.arc(px, py, 7.5, 0, Math.PI * 2); pen.strokeStyle = INK; pen.lineWidth = 2.5; pen.stroke();
+  }
 
   function draw() {
     const [wide, high] = fit();
     pen.clearRect(0, 0, wide, high);
-    pen.fillStyle = "#f3f3ef"; pen.fillRect(0, 0, wide, high);
-    pen.fillStyle = "#fff"; pen.strokeStyle = "#c9ced8"; pen.lineWidth = 1;
-    pen.fillRect(X(0), Y(0), outline.width * scale, outline.depth * scale); pen.strokeRect(X(0), Y(0), outline.width * scale, outline.depth * scale);
-    outline.rooms.forEach((room, i) => {
-      pen.beginPath();
-      room.points.forEach(([x, y], k) => (k ? pen.lineTo(X(x), Y(y)) : pen.moveTo(X(x), Y(y))));
-      pen.closePath();
-      pen.fillStyle = position && position.room === room.id ? "#cfdcf7" : FILL[i % FILL.length]; pen.fill();
-      pen.strokeStyle = "#3d4350"; pen.lineWidth = 2; pen.stroke();
-      pen.fillStyle = "#3d4350"; pen.font = "600 12px system-ui, sans-serif"; pen.textAlign = "center"; pen.textBaseline = "middle";
-      pen.fillText(room.name, X(room.at[0]), Y(room.at[1]) - 13); // above the middle, where a pin may sit
+    pen.fillStyle = PAPER; pen.fillRect(0, 0, wide, high);
+    dots(wide, high);
+    const x0 = X(0), y0 = Y(0), w = outline.width * scale, d = outline.depth * scale;
+    // the flat itself: white paper with a soft lift off the page
+    pen.save(); pen.shadowColor = "rgba(23,23,26,.16)"; pen.shadowBlur = 24; pen.shadowOffsetY = 8;
+    pen.beginPath(); pen.rect(x0, y0, w, d); pen.fillStyle = "#FFFFFF"; pen.fill(); pen.restore();
+    pen.beginPath(); pen.rect(x0, y0, w, d); pen.strokeStyle = "#C9C4B5"; pen.lineWidth = 1.5; pen.stroke();
+    // rooms: hairline walls, a light band under them, no colour
+    pen.lineJoin = "round";
+    outline.rooms.forEach((room) => {
+      const active = position && position.room === room.id;
+      pathOf(room.points); pen.fillStyle = active ? "#F6F9E8" : "#FFFFFF"; pen.fill();
+      pathOf(room.points); pen.strokeStyle = "#EFECE3"; pen.lineWidth = 4.5; pen.stroke();
+      pathOf(room.points); pen.strokeStyle = active ? "#BDB8A7" : "#D8D4C7"; pen.lineWidth = 1; pen.stroke();
+      label(room);
     });
-    for (const pin of pins) {
-      pen.beginPath(); pen.arc(X(pin.x), Y(pin.y), 6, 0, Math.PI * 2);
-      pen.fillStyle = PIN[pin.kind] || PIN.open; pen.fill(); pen.strokeStyle = "#fff"; pen.lineWidth = 2; pen.stroke();
-    }
     if (trail.length > 1) {
       pen.beginPath(); trail.forEach(([x, y], k) => (k ? pen.lineTo(X(x), Y(y)) : pen.moveTo(X(x), Y(y))));
-      pen.strokeStyle = "rgba(28,109,208,.45)"; pen.lineWidth = 3; pen.lineJoin = "round"; pen.stroke();
+      pen.setLineDash([2, 6]); pen.lineCap = "round"; pen.strokeStyle = "rgba(23,23,26,.22)"; pen.lineWidth = 2; pen.stroke(); pen.setLineDash([]);
     }
-    if (position) {
-      const px = X(position.x), py = Y(position.y);
-      if (position.heading_deg != null) { // north is the back of the plan, the top of the map
-        const h = position.heading_deg * Math.PI / 180;
-        pen.beginPath(); pen.moveTo(px, py); pen.arc(px, py, 26, h - Math.PI / 2 - 0.45, h - Math.PI / 2 + 0.45); pen.closePath();
-        pen.fillStyle = "rgba(28,109,208,.3)"; pen.fill();
-      }
-      pen.beginPath(); pen.arc(px, py, 13, 0, Math.PI * 2); pen.fillStyle = "rgba(28,109,208,.18)"; pen.fill();
-      pen.beginPath(); pen.arc(px, py, 7, 0, Math.PI * 2); pen.fillStyle = "#0F0F10"; pen.fill(); pen.strokeStyle = "#D4FF3A"; pen.lineWidth = 4; pen.stroke();
-    }
+    for (const p of pins) pin(p);
+    if (position) me(position);
   }
 
   /** The place on the plan under a pointer event, in metres, or null when it is outside the plan. */

@@ -26,12 +26,50 @@ async function answer(a, yes) {
 function flatSheet(f) {
   sheet(shortFlat(f.name),
     el("a", { class: "b ok setup", href: `setup.html?unit=${encodeURIComponent(f.id)}&owner=${encodeURIComponent(name)}`, text: "Set up this home →" }),
-    el("div", { class: "row" }, el("span", { class: `chip ${STATE[f.state][1]}`, text: STATE[f.state][0] }), f.where ? el("span", { class: "chip", text: f.where }) : null),
+    f.demo ? el("a", { class: "b ghost setup", href: `guest.html?r=${encodeURIComponent(f.demo.id)}`, text: `Live demo as ${f.demo.guest} →` }) : null,
+    el("div", { class: "row" }, el("span", { class: `chip ${STATE[f.state][1]}`, text: STATE[f.state][0] }), f.added ? el("span", { class: "chip lime", text: "added in the app" }) : null, f.where ? el("span", { class: "chip", text: f.where }) : null),
     el("div", { class: "card" }, el("div", { class: "kv first" }, "Now", el("b", { text: f.guest ? f.guest.split(",")[0] : "empty" })), el("div", { class: "kv" }, "Next", el("b", { text: f.next ? f.next.replace(", ", " · ") : "—" }))),
     f.open.length ? el("p", { class: "label", text: "open" }) : null,
     f.open.map((c) => el("div", { class: "card" }, el("b", { text: c.title }), el("div", { class: "s", text: c.verdict }))),
     f.repairs.length ? el("p", { class: "label", text: "repairs" }) : null,
     f.repairs.length ? el("div", { class: "feed" }, f.repairs.slice(0, 4).map((j) => el("div", null, el("time", { text: (j.date || "").slice(5).split("-").reverse().join(".") }), el("span", { class: "clamp1", text: `${j.name} · ${j.status.toLowerCase()}` })))) : null);
+}
+
+// A home that is not in the demo pack: the few things a plan needs, and, if wanted, a guest staying now
+// so the renter app and the live guide can be demonstrated on it straight away.
+function addHomeSheet() {
+  const owner = el("input", { class: "in", value: name, maxlength: "60", placeholder: "Owner" });
+  const home = el("input", { class: "in", placeholder: "Name, e.g. Kanalblick 4.1", maxlength: "60" });
+  const city = el("select", { class: "in" }, el("option", { value: "Berlin", text: "Berlin" }), el("option", { value: "Wien", text: "Wien" }));
+  const area = el("input", { class: "in", type: "number", min: "8", max: "500", value: "45", placeholder: "Area in m²" });
+  const rooms = el("input", { class: "in", value: "Living and sleeping, Kitchen, Bathroom", placeholder: "Rooms, separated by commas" });
+  const floor = el("input", { class: "in", type: "number", min: "0", max: "60", value: "0", placeholder: "Floor" });
+  const where = el("input", { class: "in", placeholder: "Where in the building, e.g. 2nd floor, door on the left", maxlength: "80" });
+  const ssid = el("input", { class: "in", placeholder: "Wi-Fi network (optional)", maxlength: "40" });
+  const password = el("input", { class: "in", placeholder: "Wi-Fi password (optional)", maxlength: "40" });
+  const heating = el("input", { class: "in", placeholder: "Heating, e.g. radiators in every room (optional)", maxlength: "120" });
+  const demo = el("input", { type: "checkbox", checked: true });
+  const go = el("button", { class: "b ok", type: "submit", text: "Add this home" });
+  const field = (label, input) => el("label", { class: "fl" }, el("span", { text: label }), input);
+  const pair = (...kids) => el("div", { class: "pair" }, ...kids);
+  const form = el("form", { class: "card form", onsubmit: async (e) => {
+    e.preventDefault();
+    if (!home.value.trim()) return home.focus();
+    go.disabled = true; go.textContent = "Adding…";
+    try {
+      const r = await api("api/units", { method: "POST", json: { owner: owner.value, name: home.value, city: city.value, area: area.value, rooms: rooms.value, floor: floor.value, location: where.value, ssid: ssid.value, password: password.value, heating: heating.value, demo: demo.checked } });
+      location.href = r.setup;
+    } catch (err) { toast(err.message); go.disabled = false; go.textContent = "Add this home"; }
+  } },
+    pair(field("Home", home), field("Owner", owner)),
+    pair(field("City", city), field("Area, m²", area)),
+    field("Rooms", rooms),
+    pair(field("Floor", floor), field("Where in the building", where)),
+    pair(field("Wi-Fi network", ssid), field("Wi-Fi password", password)),
+    field("Heating", heating),
+    el("label", { class: "check" }, demo, el("span", { text: "Add a demo guest, staying now, to show the renter app" })),
+    go);
+  sheet("Add a home", el("p", { class: "sub", text: "Just enough for a plan. You add the spots and the people to call next." }), form);
 }
 
 // "Lindenhof Loft 31" is just "Loft 31" when every flat of this owner is in Lindenhof
@@ -57,7 +95,7 @@ function paint() {
       el("div", { class: "row" }, el("h4", { text: shortFlat(f.name) }), el("span", { class: "grow" }), el("span", { class: `chip ${STATE[f.state][1]}`, text: STATE[f.state][0] })),
       el("div", { class: "who-now" }, el("span", { class: "av", text: f.guest ? initials(f.guest) : "–" }), el("span", { class: "clamp1", text: f.guest ? `${f.guest.split(",")[0]} · ${f.guest.split("until ")[1] ? "until " + f.guest.split("until ")[1].slice(5).split("-").reverse().join(".") : ""}` : f.next ? `empty · next ${f.next.split(", ")[1].slice(5).split("-").reverse().join(".")}` : "empty" })),
       el("a", { class: "setuplink", href: `setup.html?unit=${encodeURIComponent(f.id)}&owner=${encodeURIComponent(name)}`, text: "3D, spots & contacts →", onclick: (e) => e.stopPropagation() }),
-      f.open.length ? el("ul", { class: "opens" }, f.open.slice(0, 3).map((c) => el("li", { class: "clamp1", text: c.title.replace(` of ${f.name}`, "").replace(` in ${f.name}`, "") })), f.open.length > 3 ? el("li", { text: `+${f.open.length - 3} more` }) : null) : el("p", { class: "calm", text: "nothing open" })))),
+      f.open.length ? el("ul", { class: "opens" }, f.open.slice(0, 3).map((c) => el("li", { class: "clamp1", text: c.title.replace(` of ${f.name}`, "").replace(` in ${f.name}`, "") })), f.open.length > 3 ? el("li", { text: `+${f.open.length - 3} more` }) : null) : el("p", { class: "calm", text: "nothing open" }))), el("button", { class: "flat add", type: "button", onclick: addHomeSheet }, el("span", { class: "plus", text: "+" }), el("b", { text: "Add a home" }), el("span", { class: "s muted", text: "Set it up once, then show the renter app live." }))),
     v.log.length ? [el("p", { class: "label", text: "lately" }), el("div", { class: "feed" }, v.log.slice(0, 6).map((l) => el("div", null, el("time", { text: l.time }), el("span", { class: "clamp1", text: `${l.flat.replace(/^\S+\s/, "")} · ${short(l.text, 80)}` }))))] : null));
 }
 
