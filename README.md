@@ -1,44 +1,79 @@
 # Settled
 
-Guest problems as cases that only close on proof. Built on Arbio's data pack for BIG BERLIN HACK
-(`data/arbio/`, everything in it is invented by Arbio).
+**Guest problems that only close on proof.** A voice-first app for short-stay flats: the guest talks, a live
+agent finds them in the flat through the phone camera and walks them to the fix, and what a guest cannot fix
+becomes a ticket on the right person's WhatsApp. Nothing is closed until there is proof it works.
 
-The guest is settled in the flat, and the problem is settled: finished, with proof. That is the job:
+Built for the Arbio track at BIG BERLIN HACK, on Arbio's data pack (`data/arbio/`, everything in it is
+invented by Arbio).
+
+## What makes it different
+
+- **A live agent that knows where you are.** The phone camera places the guest on a 3D twin of the flat about
+  once a second: which room, which landmarks are in view, which tagged spot. The agent then gives turn-by-turn
+  directions by voice through the doorways ("Turn right. Walk 5 metres to the bathroom."), and answers
+  "where am I", "how far", "I'm lost" from the route.
+- **The flat as a 3D twin, made by the owner in minutes.** From a LiDAR scan (OBJ or PLY), a photo of the floor
+  plan, or just the room list. The owner walks the flat once, points at the boiler, the fuse box, the water
+  stop, and names them. From then on the camera recognises those spots and cases send people there.
+- **Fix it with me.** The agent takes the guest step by step through the fix at the right spot, and a photo
+  proves it worked. The photo is checked: usable, and showing the right thing.
+- **Tickets where people already are.** What needs a person goes to the cleaner, plumber or property manager
+  the owner added, on WhatsApp or by text, with the guest's photos and the maker's manual for the appliance.
+  One tap says done; the guest confirms; the owner is told.
+- **It finds problems before anyone writes.** Plain code reads bookings, locks, equipment and the cleaning
+  plan: a flat booked twice, a door lock at 9% with a guest arriving at night, a guest who was told the
+  washing machine works when the unit data says it is out of order.
+- **Proof, not promises.** A case closes when the guest confirms, the lock reports a healthy battery, or the
+  proof photo passes. "The technician says it is fixed" does not close it. If the guest says it is still
+  broken, it reopens and shows both statements.
+- **Any guest, any channel.** In the app, by voice, or on WhatsApp, in any of 42 languages. Replies go back in
+  the guest's language, and code checks that every number, time, date and flat name survived the rewrite.
+- **Private things stay private.** Door instructions open only after a code to the guest's phone; the owner's
+  portal only after a code to the owner's.
+
+## Who sees what
+
+| Page | For | What they do there |
+|---|---|---|
+| `guest.html` | The guest | Talk or type, get in, fix it with the agent, follow a ticket |
+| `guide.html?case=<id>` | Whoever stands in the flat | The plan, the live position, the route, the next step by voice, the proof photo |
+| `owner.html`, `setup.html` | The owner | Add a home, scan it or upload its plan, tag its spots, add the people to call |
+| `ticket.html?t=<token>` | Cleaner, plumber, manager | What is wrong, where, the photos, the manual, Done or Reject |
+| `desk.html` | The team | Every case with its proof, the day replayed event by event, the numbers from the case log |
+
+Every page is a plain web page that also runs inside the iPhone app: `docs/native.md` describes the bridge
+that feeds the phone's own tracking and scan into the same twin.
+
+## How a case moves
 
 1. **Read.** Every guest chat becomes closed questions for a decision model: what is the problem, how urgent,
-   is a child or someone's health involved, is the guest still waiting. Each answer points at the exact message.
-2. **Find.** Plain code looks through bookings, locks, equipment and the cleaning plan for problems nobody has
-   written about yet: a flat booked twice, a door lock at 9% with a guest arriving at night, a guest who was told
-   the washing machine works when the unit data says it is out of order.
-3. **Plan.** Each kind of problem has a play (`core/playbook.mjs`): the steps, the team that owns each, and what
-   counts as proof. The plays come from Arbio's `HOW_WE_WORK.md`, with its "what often goes wrong" notes as steps.
-4. **Chase.** The system does what is safe to do itself: answers the guest, creates the job, calls the technician,
-   holds a replacement flat. Decisions about money or a move are prepared and wait for a person.
-5. **Prove.** A case closes when the guest confirms, the lock reports a healthy battery, or the party confirms.
-   "The technician says it is fixed" does not close it. If the guest then says it is still broken, it reopens
-   and shows both statements.
+   is a child or someone's health involved, is the guest still waiting. Each answer points at the exact
+   message. Scored against a hand-written answer key (`tools/score.mjs`): 14 of 14 situations read correctly.
+2. **Find.** Code looks through the data for problems nobody has written about yet.
+3. **Plan.** Each kind of problem has a play (`core/playbook.mjs`): the steps, the team that owns each, and
+   what counts as proof. The plays come from Arbio's `HOW_WE_WORK.md`, with its "what often goes wrong"
+   notes as steps.
+4. **Chase.** The system does what is safe to do itself: answers the guest, creates the job, sends the
+   ticket, holds a replacement flat. Decisions about money or a move are prepared and wait for a person.
+5. **Prove.** The case closes on proof, and only then.
 
 ## On site: the guide
 
-A case often needs someone standing in the flat: the guest at the boiler, Field Ops at a door lock, a cleaner
-with a list. `guide.html?case=<id>` is that person's screen, in any phone browser:
+`guide.html?case=<id>` is the screen of the person in the flat, in any phone browser:
 
-- **The flat as a plan with pins.** Arbio's pack has no floor plans, so the plan is drawn from each unit's own
-  room list and area, and the pins come from its equipment list ("Router: hallway cupboard, top shelf") and
-  check-in steps. It shows the right rooms, not exact walls. A plan photo or a scan can replace it (`twin/plan.mjs`).
-- **Where you are, from the live camera.** With "Live camera" on, a frame goes to the decision model about once
-  a second with closed questions: which room is this, which of the flat's landmarks are in view, and does the
-  view match a spot that was tagged before. The answer moves the dot on the plan. Between two looks the phone's
-  steps and compass move it. A room change needs two looks in a row; a tagged spot is believed at once.
-- **Tagging.** Whoever walks the flat once (the owner, Field Ops) points the camera at a spot and names it:
-  "fuse box", "water stop". The frame is kept as a reference photo and the spot becomes a pin. From then on the
-  camera recognises it, and cases can send people there.
-- **Without the camera** it still works: a tap on the plan, the room you name (typed or spoken), or the photo
-  you just took. No app to install.
-- **What to do there.** The next task of the case, said in one or two sentences relative to where you are:
-  "You are in the hallway. Go to the bathroom."
-- **Proof.** A task that asks for a photo is done only when the photo passes the check: usable, and showing
-  the right thing.
+- **The flat as a plan with pins.** Drawn from the owner's scan or plan photo, or from the unit's own room
+  list and area. The pins come from its equipment list ("Router: hallway cupboard, top shelf"), its check-in
+  steps and the spots the owner tagged.
+- **Where you are, from the live camera.** A frame goes to the decision model about once a second with closed
+  questions: which room is this, which of the flat's landmarks are in view, does the view match a tagged
+  spot. The answer moves the dot on the plan; between two looks the phone's steps and compass move it.
+- **The way there.** A route through the doorways is drawn on the plan and spoken as the next move, with the
+  turn first and the distance after it. On arrival the agent says what to do at that spot.
+- **Ask anything on the way.** "Where am I?", "How far?", "Say that again", "I'm there", "I can't find it":
+  the agent answers from the route, and starts the camera by itself when someone is lost.
+- **Proof.** A task that asks for a photo is done only when the photo passes the check.
+- **Without the camera** it still works: a tap on the plan, the room you name, or the photo you just took.
 
 ## Run it
 
@@ -50,8 +85,8 @@ with a list. `guide.html?case=<id>` is that person's screen, in any phone browse
     node --env-file=.env tools/score.mjs            # the board at 10:00 against data/answers.json
     node --env-file=.env tools/make-api-docs.mjs    # docs/api.md from the running app
 
-Add `--fake` to any command to use a keyword stand-in for the model (`test/fake.mjs`). It is for working on
-the engine without a key. Its reading is crude; the real reading is done by the model.
+Add `--fake` to any command to use a keyword stand-in for the model (`test/fake.mjs`), for working on the
+engine without a key. The 32 tests run this way: no key, no network.
 
 The pack lists, per situation, what can still happen after 10:00. Lines that start with "If" only happen when
 the team acted, or did not. In the replay each such condition is one closed question to the model, asked against
@@ -75,6 +110,11 @@ the list of what the system actually did.
 | `core/guide.mjs` | On-site tasks per case, directions from a position, the room that was said, the proof-photo check |
 | `core/see.mjs` | A camera frame to a place on the plan; tagged spots with reference photos |
 | `core/position.mjs`, `public/pose.js`, `public/map.js` | Position on the plan, steps and compass, the map |
+| `core/route.mjs` | Doorways between rooms, the route from where you are to the spot, the next move in words |
+| `core/home.mjs`, `core/units.mjs`, `core/tickets.mjs` | The owner's kit for a home: spots, the people to call; tickets and who gets them |
+| `core/vonage.mjs`, `core/session.mjs`, `core/limit.mjs` | Phone codes, text messages, signed sessions, request limits |
+| `core/caselog.mjs`, `core/lookup.mjs` | The case log in ClickHouse; the appliance manual from the web |
+| `gateway/` | One WhatsApp address for the shared sandbox, passing each message to the app it belongs to |
 | `core/decide.mjs` | Client for the Gemini decision model, with a disk cache |
 | `server.mjs` | Every route, see `docs/api.md` |
 
