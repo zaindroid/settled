@@ -519,3 +519,21 @@ test("codes never come by phone call: one text message, or WhatsApp for a renter
     assert.notEqual(open.locked, true);
   } finally { server.close(); }
 });
+
+test("the live position stream carries the walking route, so the line moves without asking again", async () => {
+  const { createApp } = await import("../server.mjs"); const http = await import("node:http");
+  const { mkdtempSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "settled-")), app = createApp({ decide: fakeDecide, placesDir: join(dir, "p"), unitsFile: join(dir, "u.json") });
+  const server = http.createServer(app).listen(0); await new Promise((r) => server.once("listening", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await fetch(`${base}/api/cases/S01/position`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ room: "hallway" }) });
+    const ctl = new AbortController(), res = await fetch(`${base}/api/cases/S01/position/events`, { signal: ctl.signal }), reader = res.body.getReader();
+    let got = ""; while (!got.includes("\n\n")) got += Buffer.from((await reader.read()).value).toString();
+    ctl.abort();
+    const d = JSON.parse(got.split("\n\n")[0].replace(/^data: /, ""));
+    assert.equal(d.position.roomName, "Hallway");
+    assert.ok(d.route.points.length >= 2, "a line from the hallway to the boiler");
+    assert.match(d.say, /bathroom/i);
+  } finally { server.close(); }
+});

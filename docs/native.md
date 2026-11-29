@@ -86,8 +86,12 @@ only native code has. `public/native.js` is the door between the two:
   The guide then takes its position from that and stops looking through the camera and counting steps.
   `window.Settled.scanned({unit})` after a scan upload.
 - Page to native: a script message handler named `settled` receives
-  `{type: "guide", case, unit, target: {name, room, x, y}, say}` whenever the next step changes, so the app can
-  draw an arrow in AR to the target and speak `say`.
+  `{type: "guide", case, unit, target: {name, room, x, y}, say, route}` whenever the next step changes, so the
+  app can draw an arrow in AR to the target and speak `say`. `route` is the walking line from where the person
+  is to the target: `[[x, y], …]` in plan metres, through the doorways, or `null` while the position is unknown.
+  Draw it on the floor plane with the same transform the app uses for `pose`. The same route is in every
+  message of `GET /api/cases/<id>/position/events` (`{position, route, say}`), so a second screen can follow
+  the line live without asking again.
 - Android: a `JavascriptInterface` named `SettledAndroid` with `post(String)` receives the same messages as JSON.
 
 Pages need the camera and microphone permission of the web view (`WKUIDelegate` media capture) for the voice

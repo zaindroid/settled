@@ -44,7 +44,7 @@ function show(g) {
 // Inside the native app the phone's own tracking says where it is: no camera looks, no step counting.
 let poseSent = 0, lastTold = "";
 onPose((p) => { if (performance.now() - poseSent < 250) return; poseSent = performance.now(); move({ ...p, source: "xr" }); });
-function tellNative(g) { const t = g?.next, key = `${t?.id}|${g?.say}`; if (!isNative() || key === lastTold) return; lastTold = key; tell({ type: "guide", case: id, unit: g.unit, target: t ? { name: t.pinName, room: t.room, x: t.x, y: t.y } : null, say: g.say }); }
+function tellNative(g) { const t = g?.next, key = `${t?.id}|${g?.say}`; if (!isNative() || key === lastTold) return; lastTold = key; tell({ type: "guide", case: id, unit: g.unit, target: t ? { name: t.pinName, room: t.room, x: t.x, y: t.y } : null, say: g.say, route: g.route?.points || null }); }
 async function move(spot) { try { show(await api(`${path}/position`, { method: "POST", json: spot })); } catch (e) { $("where").textContent = e.message; } }
 
 // Read aloud. The server speaks the instruction in the guest's language (Gradium); when that is not there
@@ -100,7 +100,7 @@ $("sayForm").addEventListener("submit", async (e) => {
   e.preventDefault(); const text = $("said").value.trim(); if (!text) return;
   $("said").value = "";
   // anything said while being guided goes to the voice agent: where am I, how far, I am there, I am lost, or a room
-  try { const g = await api(`${path}/ask`, { method: "POST", json: { text } }); show(g); if (g.answer) $("now").textContent = g.answer; announce(true); } catch (err) { $("where").textContent = err.message; }
+  try { const g = await api(`${path}/ask`, { method: "POST", json: { text } }); show(g); if (g.answer) $("now").textContent = g.answer; announce(true); if (g.look) startLooking(); } catch (err) { $("where").textContent = err.message; }
 });
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 $("talk").hidden = !Recognition;
@@ -196,6 +196,8 @@ $("speak").addEventListener("click", () => { unlock(); voiceOn = true; announce(
 
 // ---- live camera: a frame every second or so says which room and which landmarks are in view ----
 let stream = null, looking = false, lastSaid = "", lookTimer = 0, lookMs = 0;
+/** The camera looks around by itself: started, or one look now when it already runs. */
+function startLooking() { if (!stream) { if (navigator.mediaDevices?.getUserMedia) $("live").click(); } else { clearTimeout(lookTimer); look(); } }
 const frame = (width = 512, quality = 0.6) => new Promise((done) => {
   const v = $("video"); if (!v.videoWidth) return done(null);
   const c = document.createElement("canvas"); c.width = width; c.height = Math.round(width * v.videoHeight / v.videoWidth);
@@ -253,5 +255,5 @@ $("tagForm").addEventListener("submit", async (e) => {
 try {
   show(await api(`${path}/guide`));
   const live = new EventSource(`${path}/position/events`);
-  live.onmessage = (m) => { const d = JSON.parse(m.data); if (d.position && !following) { position = d.position; map?.setPosition(position); } if (d.say) { $("now").textContent = d.say; if (guide) guide.sayLanguage = d.sayLanguage || guide.sayLanguage; announce(); } };
+  live.onmessage = (m) => { const d = JSON.parse(m.data); if (d.position && !following) { position = d.position; map?.setPosition(position); } if ("route" in d) { map?.setRoute(d.route?.points || null); if (guide) guide.route = d.route; } if (d.say) { $("now").textContent = d.say; if (guide) guide.sayLanguage = d.sayLanguage || guide.sayLanguage; announce(); } };
 } catch (e) { $("now").textContent = e.message; }

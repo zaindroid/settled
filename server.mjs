@@ -456,7 +456,8 @@ It opens the way in to ${w.units.find((u) => u.resourceId === r.unitResourceId)?
         if (!c) return send(res, 404, { error: "Unknown case." });
         if (!caseFor(me, w, c)) return deny(res);
         const state = (guideState[c.id] ||= {}), marks = () => [...landmarks.list(c.unit), ...spotMarks(w, c.unit, homes.get(w, c.unit), plans.get(c.unit)?.figure || null)], figureOf = () => plans.get(c.unit)?.figure || null, guide = guideFor(w, c, state, marks(), figureOf()), where = () => positions.get(c.id).last;
-        const view = () => { const { figure, ...rest } = guideFor(w, c, state, marks(), figureOf()); return { ...rest, plan: plans.get(c.unit)?.source || "schematic", unitId: c.unit, title: c.title, category: c.category, guest: c.guest, language: c.language, position: where(), route: (() => { const n = navigation(guideFor(w, c, state, marks(), figureOf()), where()); return n ? { points: n.points, metres: n.metres, steps: n.steps, turn: n.turn, arrived: n.arrived, rooms: n.rooms } : null; })(), say: direction(guideFor(w, c, state, marks(), figureOf()), where()) }; };
+        const routeOf = (g, p) => { const n = navigation(g, p); return n ? { points: n.points, metres: n.metres, steps: n.steps, turn: n.turn, arrived: n.arrived, rooms: n.rooms } : null; };
+        const view = () => { const { figure, ...rest } = guideFor(w, c, state, marks(), figureOf()); return { ...rest, plan: plans.get(c.unit)?.source || "schematic", unitId: c.unit, title: c.title, category: c.category, guest: c.guest, language: c.language, position: where(), route: routeOf(guideFor(w, c, state, marks(), figureOf()), where()), say: direction(guideFor(w, c, state, marks(), figureOf()), where()) }; };
         const viewL = async () => { const v = view(); return { ...v, ...(await sayIn(w, c, guide, v.say)) }; };
         if (g[2] === "guide" && req.method === "GET") return send(res, 200, await viewL());
         if (g[2] === "twin" && req.method === "GET") { // the flat in 3D, as its own page for a frame; pins and the live position are sent to it by the host page
@@ -472,7 +473,7 @@ It opens the way in to ${w.units.find((u) => u.resourceId === r.unitResourceId)?
         }
         if (g[2] === "position/events" && req.method === "GET") {
           res.writeHead(200, { ...SECURITY, "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
-          const push = async (p) => { const now = guideFor(w, c, state, marks(), figureOf()), told = await sayIn(w, c, now, direction(now, p)); if (!res.writableEnded) res.write(`data: ${JSON.stringify({ position: p, ...told })}\n\n`); };
+          const push = async (p) => { const now = guideFor(w, c, state, marks(), figureOf()), told = await sayIn(w, c, now, direction(now, p)); if (!res.writableEnded) res.write(`data: ${JSON.stringify({ position: p, route: routeOf(now, p), ...told })}\n\n`); };
           push(where()); const stop = positions.subscribe(c.id, push); req.on("close", stop); return;
         }
         if (g[2] === "ask" && req.method === "POST") { // the voice agent: something said while being guided
