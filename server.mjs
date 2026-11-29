@@ -38,7 +38,7 @@ import { buildTwin } from "./twin/build-twin.mjs";
 import { walled } from "./twin/walls.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ttf": "font/ttf" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ttf": "font/ttf", ".webmanifest": "application/manifest+json" };
 const SECURITY = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "content-security-policy": "default-src 'self'; style-src 'self'; script-src 'self'; media-src 'self' blob: data:; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'" };
 
 export function createApp({ decide, write = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", whatsappGuest = "", vectorise = null, dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places"), outDir = join(ROOT, "out"), unitsFile = join(ROOT, "data", "units.json") }) {
@@ -303,7 +303,7 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         }
         if (g[2] === "position" && req.method === "POST") {
           const data = await body(req);
-          let spot = { x: Number(data.x), y: Number(data.y), heading_deg: data.heading_deg == null ? null : Number(data.heading_deg), room: data.room ? String(data.room).slice(0, 60) : null, pin: data.pin ? String(data.pin).slice(0, 60) : null, source: ["tap", "sensors", "room", "photo"].includes(data.source) ? data.source : "tap" };
+          let spot = { x: Number(data.x), y: Number(data.y), heading_deg: data.heading_deg == null ? null : Number(data.heading_deg), room: data.room ? String(data.room).slice(0, 60) : null, pin: data.pin ? String(data.pin).slice(0, 60) : null, source: ["tap", "sensors", "room", "photo", "xr", "camera"].includes(data.source) ? data.source : "tap" };
           let heard = null;
           if (data.said) { heard = await roomSaid({ guide, text: String(data.said).slice(0, 400), decide }); if (!heard) return send(res, 200, { ...(await viewL()), heard: null }); spot = { room: heard.room, source: "said" }; }
           const p = placeAt(guide, spot);

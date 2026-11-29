@@ -250,3 +250,8 @@ i.serif,.serif{font-family:Accent,Georgia,serif;font-style:italic;font-weight:40
   .tile{padding:14px 4px;font-size:12px}.tile .ic{width:36px;height:36px}
   .sheet{max-height:88vh}
 }
+
+/* an iPhone opened from the home screen: keep clear of the home bar */
+.talk{bottom:calc(22px + env(safe-area-inset-bottom))}
+.app{padding-bottom:calc(120px + env(safe-area-inset-bottom))}
+.sheet{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
