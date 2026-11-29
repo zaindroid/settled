@@ -204,3 +204,27 @@ test("the same fault came back: the repair case looks up the earlier job and the
   const smoke = cases.find((x) => x.situation === "S06" && x.category === "broken");
   if (smoke) assert.ok(!smoke.steps.some((s) => s.id === "owner"), "no owner step when it is the first time");
 });
+
+test("a reply is only sent in the guest's language when every number, time, date and flat name survived", async () => {
+  const { createWriter, factsOf, missingFacts } = await import("../core/write.mjs");
+  const source = "Hi Laura, Hofgarten Classic 3 is booked from 2026-12-02. The technician comes today at 16:00, the code is 8124#, you get 25% back.";
+  assert.deepEqual(factsOf(source, ["Hofgarten Classic 3", "Kanalblick Loft"]), ["3", "2026-12-02", "16:00", "8124#", "25", "Hofgarten Classic 3"]);
+  const good = "Ciao Laura, Hofgarten Classic 3 è prenotato dal 2026-12-02. Il tecnico viene oggi alle 16:00, il codice è 8124#, riceve il 25% indietro.";
+  const bad = "Ciao Laura, Hofgarten Classic 3 è prenotato dal 2 dicembre. Il tecnico viene oggi alle 16, il codice è 8124#.";
+  assert.deepEqual(missingFacts(source, good, ["Hofgarten Classic 3"]), []);
+  const answers = { it: good, de: bad };
+  const write = createWriter({ generate: async ({ system }) => ({ text: answers[/Italian/.test(system) ? "it" : "de"] }) });
+  assert.deepEqual(await write({ text: source, language: "it", keep: ["Hofgarten Classic 3"] }), { ok: true, text: good });
+  const kept = await write({ text: source, language: "de", keep: ["Hofgarten Classic 3"] });
+  assert.equal(kept.ok, false);
+  assert.equal(kept.text, source);                                  // the source text is sent instead
+  assert.ok(kept.missing.includes("2026-12-02") && kept.missing.includes("16:00"));
+  assert.equal((await write({ text: source, language: "en" })).ok, false);   // nothing to rewrite
+  // on the board: the Italian guest is answered in Italian, the log keeps the source words
+  const w = world(), italian = async ({ text, language }) => (language === "it" ? { ok: true, text: "IT: " + text } : { ok: false, text, missing: [] });
+  const cases = await openDay(w, fakeDecide, { write: italian }), laura = cases.find((c) => c.guest === "Laura Bianchi");
+  const line = laura.timeline.find((t) => t.kind === "message");
+  assert.match(line.text, /^IT: Hi Laura/);
+  assert.match(line.source, /^Hi Laura/);
+  assert.ok(w.log.some((x) => x.kind === "message" && x.to === "Laura Bianchi" && /^Hi Laura/.test(x.text) && /^IT: /.test(x.sent)));
+});

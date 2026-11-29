@@ -164,7 +164,7 @@ export async function localise(w, write) {
   const batch = (w.outbox || []).splice(0);
   if (!write) return;
   await pool(batch.filter((m) => m.language && m.language !== "en").map((m) => async () => {
-    let out; try { out = await write({ text: m.template, language: m.language }); } catch { return; }
+    let out; try { out = await write({ text: m.template, language: m.language, keep: w.units.map((u) => u.name) }); } catch { return; }
     if (!out?.ok) { m.line.checked = "kept the source text: " + (out?.missing?.length ? `"${out.missing.join('", "')}" did not survive` : "no rewrite"); return; }
     m.entry.sent = out.text; m.entry.language = m.language;
     if (m.message) m.message.body = out.text;
@@ -296,10 +296,10 @@ async function guestWrites(w, cases, event, text, decide, autopilot) {
   if (u.worse && primary && !created.includes(primary)) raise(w, primary);
   const target = primary && (PROBLEMS.includes(primary.category) || primary.category === "wrong_info") ? primary : null;
   if ((u.wantsMove || u.wantsMoney) && target && !step(target, "approve_extra")) extraStep(w, target, u.wantsMove);
-  if (u.wantsMoney && !target && !open.some((c) => c.category === "compensation")) add("compensation");
+  if (u.wantsMoney && !target && !["pets", "move"].includes(primary?.category) && !open.some((c) => c.category === "compensation")) add("compensation");
   let topic = ["compensation", "cannot_enter", "none"].includes(u.newTopic) ? null : u.newTopic;
   const moving = open.find((c) => c.category === "move" && c.reservation === r.resourceId);
-  if (topic === "arrival" && moving) { topic = null; primary = moving; }
+  if (["arrival", "early_checkin", "parking"].includes(topic) && moving) { topic = null; primary = moving; }   // this guest is being moved: questions about the old flat get the offer again
   if (topic && !open.some((c) => sameProblem(c.category, topic)) && !created.some((c) => sameProblem(c.category, topic))) {
     const c = add(topic), lock = open.find((x) => x.category === "weak_lock" && x.vars.hasBackup);
     if (c.category === "arrival" && lock) Object.assign(c.vars, { hasBackup: true, backupHow: lock.vars.backupHow, backupCode: lock.vars.backupCode });

@@ -122,6 +122,7 @@ const SAY = {
   first: (w, c) => `Hi ${first(c)}, I am sorry about this. ${(DOING[c.topic] || DOING.repair)(w, c)}. I will write again as soon as I have a time, at the latest in ${soon(c)}.`,
   wifi: (w, c) => { const wd = unit(w, c.unit).profile?.wifiDetails || {}; return `Hi ${first(c)}, I am sorry about this.${wd.ssid ? ` The network is ${wd.ssid}${wd.password ? `, password ${wd.password}` : ""}.` : ""} ${DOING.internet()}. I will write again at the latest in ${soon(c)}.`; },
   building: (w, c) => { const m = c.notice; return m?.from_ ? `Hi ${first(c)}, I am sorry, and I should have told you before: the building is working on its central heating today, planned from ${m.from_} to about ${m.to_}. During that time there is no heating and no hot water in your part of the house. It is not your flat. I am checking with the building management that it ends on time and will write again at the latest in ${soon(c)}.` : `Hi ${first(c)}, I am sorry about this. It looks like the heating of the whole building, not your flat. I am calling the building management now and will write again at the latest in ${soon(c)}.`; },
+  building_update: (w, c) => `Hi ${first(c)}, an honest update: ${/monday/i.test(c.lastAnswer || "") ? "the building management cannot be reached before Monday" : "there is no firm time from the building management yet"}. So that you are warm, we are bringing electric heaters to you today, and you get money back for the time without heating and hot water. I will write as soon as the heating runs again.`,
   time: (w, c) => (c.vars.visit ? `Hi ${first(c)}, an update: ${c.vars.visitBy || "the technician"} comes ${c.vars.visit}. I will check with you afterwards that it really works.` : `Hi ${first(c)}, an update: ${c.lastAnswer || "the visit is arranged"}. I will check with you afterwards that it really works.`),
   status: (w, c) => { const next = c.openSteps.find((s) => s.kind !== "proof" && s.kind !== "reply");
     const doing = !next ? "" : next.kind === "ask" && next.state === "waiting" ? `I have asked ${next.party} and am waiting for their answer. ` : next.kind === "person" ? "My colleagues are deciding the next step right now. " : `Still open on our side: ${next.text.charAt(0).toLowerCase() + next.text.slice(1)}. `;
@@ -165,7 +166,8 @@ function refund(w, c) {
   if (/parking|garage/i.test(q) && c.vars.parkingFee) return { rec: `The guest paid ${c.vars.parkingFee} for the garage and could not use it: refund the garage fee in full.`, offer: `the full garage fee of ${c.vars.parkingFee} back` };
   if (/internet|wifi/i.test(q)) return { rec: `One working day without internet in a ${n}-night stay booked for work: offer ${night}.`, offer: `${night} for the day without internet` };
   if (/hotel/i.test(q)) return { rec: "The flat could not be used: pay the hotel night against the receipt and refund the unused night.", offer: "we pay your hotel night against the receipt and refund the night you did not use" };
-  return { rec: `One night without heating in a ${n}-night stay: offer ${night}. A threat of a bad review does not change the amount.`, offer: `${night} for the night without heating` };
+  if (/heat|heiz|cold|kalt|boiler/i.test(q) || c.flags?.promise) return { rec: `One night without heating in a ${n}-night stay: offer ${night}. A threat of a bad review does not change the amount.`, offer: `${night} for the night without heating` };
+  return { rec: "Decide the amount for the time the problem lasted, within the limits. A threat of a bad review does not change the amount.", offer: "money back for the time the problem lasted; I will send you the exact amount today" };
 }
 
 export const PLAYS = {
@@ -185,7 +187,7 @@ export const PLAYS = {
     { id: "who", text: "Everyone in the building who is affected", team: "system", kind: "check", check: "building" },
     { id: "mgmt", text: "Building management called, call logged", team: "gc", kind: "ask", role: "building" },
     { id: "lead", text: "No plan from the building: Property Management decides on heaters, money or a move", team: "pm", kind: "person", after: ["mgmt"], recommend: () => "Bring electric heaters today and offer compensation for the night. Warn guests arriving in this building." },
-    reply("time", "Guest updated with what is certain", "time", ["lead"]),
+    reply("time", "Guest updated with what is certain", "building_update", ["lead"]),
     proof("Heating and hot water work again, confirmed") ] },
   cannot_enter: { topic: "access", steps: [
     { id: "backup", text: "Backup way in looked up", team: "system", kind: "check", check: "backup" },
@@ -255,7 +257,7 @@ export const PLAYS = {
   pets: { topic: "pets", steps: [
     { id: "rules", text: "House rules and listing checked", team: "system", kind: "check", check: "pets" },
     reply("answer", "Guest answered clearly before they travel", "pets", ["rules"]),
-    { id: "approve", text: "Free cancellation decided, because the listing said 'on request'", team: "ge", kind: "person", after: ["answer"], recommend: () => "Allow free cancellation: the listing text caused the confusion." },
+    { id: "approve", text: "Free cancellation decided, because the listing said 'on request'", team: "ge", kind: "person", after: ["answer"], recommend: () => "Allow free cancellation: the listing text caused the confusion.", tell: (w, c) => `Hi ${first(c)}, good news on that: because our listing said "pets on request", you can cancel free of charge if you prefer. Just tell me what you decide.` },
     proof("Guest confirms what they will do", "guest") ] },
   compensation: { topic: "compensation", steps: [
     { id: "history", text: "Stay, repairs and the earlier promise looked up", team: "system", kind: "check", check: "history" },

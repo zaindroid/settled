@@ -16,7 +16,9 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadWorld, at, act } from "./core/world.mjs";
 import { createDecider } from "./core/decide.mjs";
-import { openDay, replay, board, work, approveStep } from "./core/cases.mjs";
+import { openDay, replay, board, work, approveStep, localise } from "./core/cases.mjs";
+import { createGenerator } from "./core/generate.mjs";
+import { createWriter } from "./core/write.mjs";
 import { guideFor, direction, placeAt, roomSaid, checkPhoto } from "./core/guide.mjs";
 import { createPositions } from "./core/position.mjs";
 import { see, createLandmarks, createSteadier } from "./core/see.mjs";
@@ -25,12 +27,12 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ttf": "font/ttf" };
 const SECURITY = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'self'" };
 
-export function createApp({ decide, dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places") }) {
+export function createApp({ decide, write = null, dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places") }) {
   let live = null, replays = new Map(), guideState = {};
   const positions = createPositions(), landmarks = createLandmarks(placesDir), steady = createSteadier();
   const raw = (req, limit) => new Promise((done, fail) => { const chunks = []; let size = 0; req.on("data", (c) => { size += c.length; if (size > limit) { fail(Object.assign(new Error("too large"), { status: 413 })); req.destroy(); } else chunks.push(c); }); req.on("end", () => done(Buffer.concat(chunks))); req.on("error", fail); });
   const sniff = (b) => (b.length > 12 && b[0] === 0xff && b[1] === 0xd8 ? "image/jpeg" : b.length > 12 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? "image/png" : b.length > 12 && b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP" ? "image/webp" : null);
-  const start = async () => { const w = loadWorld(dataDir); return { w, cases: await openDay(w, decide, { autopilot: false }) }; };
+  const start = async () => { const w = loadWorld(dataDir); return { w, cases: await openDay(w, decide, { autopilot: false, write }) }; };
   const send = (res, status, body, type = "application/json") => { res.writeHead(status, { ...SECURITY, "content-type": type, "cache-control": "no-store" }); res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
   const body = (req, limit = 4096) => new Promise((done, fail) => { let s = ""; req.on("data", (c) => { s += c; if (s.length > limit) { fail(new Error("too large")); req.destroy(); } }); req.on("end", () => { try { done(s ? JSON.parse(s) : {}); } catch { fail(new Error("not JSON")); } }); req.on("error", fail); });
 
@@ -43,7 +45,7 @@ export function createApp({ decide, dataDir = join(ROOT, "data", "arbio"), publi
       if (url.pathname === "/api/replay" && req.method === "GET") {
         const untilText = url.searchParams.get("until") || "2026-11-29T02:00:00+01:00", until = at(untilText);
         if (!Number.isFinite(until)) return send(res, 400, { error: "until must be a date and time." });
-        if (!replays.has(untilText)) { const run = (async () => { const w = loadWorld(dataDir), cases = await openDay(w, decide, { autopilot: true }), first = board(w, cases); return { start: first, steps: await replay(w, cases, decide, { until, autopilot: true }) }; })(); run.catch(() => replays.delete(untilText)); replays.set(untilText, run); }
+        if (!replays.has(untilText)) { const run = (async () => { const w = loadWorld(dataDir), cases = await openDay(w, decide, { autopilot: true, write }), first = board(w, cases); return { start: first, steps: await replay(w, cases, decide, { until, autopilot: true, write }) }; })(); run.catch(() => replays.delete(untilText)); replays.set(untilText, run); }
         return send(res, 200, await replays.get(untilText));
       }
       const approve = url.pathname.match(/^\/api\/cases\/(C\d{2,3})\/approve$/);
@@ -52,7 +54,7 @@ export function createApp({ decide, dataDir = join(ROOT, "data", "arbio"), publi
         const s = c?.steps.find((x) => x.id === String(data.step || "") && x.kind === "person" && x.state === "waiting");
         if (!s) return send(res, 404, { error: "No decision is waiting there." });
         approveStep(w, c, s, "person");
-        work(w, c, { autopilot: false });
+        work(w, c, { autopilot: false }); await localise(w, write);
         return send(res, 200, board(w, cases));
       }
       // ---- the on-site guide: where to go in the flat, what to do there, and the photo that proves it ----
@@ -124,5 +126,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const decide = fake ? (await import("./test/fake.mjs")).fakeDecide : createDecider({ apiKey: process.env.GEMINI_API_KEY }).decide;
   const port = Number(process.env.PORT) || 8788, host = process.env.HOST || "127.0.0.1";
   process.on("unhandledRejection", (e) => console.error("Background job failed:", e?.message || e));
-  createServer(createApp({ decide })).listen(port, host, () => console.log(`Settled is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
+  const write = fake ? null : createWriter({ generate: createGenerator({ apiKey: process.env.GEMINI_API_KEY }).generate });
+  createServer(createApp({ decide, write })).listen(port, host, () => console.log(`Settled is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
 }
