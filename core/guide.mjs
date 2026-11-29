@@ -29,7 +29,7 @@ export function guideFor(w, c, state = {}, marks = [], figure = null) {
       const boiler = find(pins, /boiler/i), heater = find(pins, /electric heater/i), smoke = /smoke|rauchmelder|piept/i.test(said) && find(pins, /smoke detector/i);
       if (smoke) task("smoke", "guest", smoke, `The smoke detector is on the ${smoke.where.toLowerCase()}. Do not take the battery out. Press its button once to silence it.`, { ask: "A photo of the smoke detector", shows: "a smoke detector on a ceiling or wall" });
       else {
-        if (boiler && c.category === "broken") task("boiler", "guest", boiler, `Go to the ${boiler.roomName.toLowerCase()}. On the boiler: ${boiler.how}`, { ask: "A photo of the boiler display after the reset", shows: "the display or front of a gas boiler", read: "the error code or temperature on the display" });
+        if (boiler && c.category === "broken") task("boiler", "guest", boiler, `On the boiler: ${boiler.how}`, { ask: "A photo of the boiler display after the reset", shows: "the display or front of a gas boiler", read: "the error code or temperature on the display" });
         if (heater) task("heater", "guest", heater, `There is an electric heater in the ${heater.where.toLowerCase()}. Put it in the coldest room first.`);
       }
       break;
@@ -87,7 +87,7 @@ export async function ask({ guide, position, text, decide }) {
   const [want, p] = Object.entries(a.want?.probabilities || {}).sort((x, y) => y[1] - x[1])[0] || ["other", 0], t = guide.next, nav = navigation(guide, position);
   const intent = p >= 0.5 ? want : "other";
   if (!t) return { intent, say: direction(guide, position) };
-  if (intent === "there") return { intent, say: `Good. ${t.say}`, moveTo: t.pin };
+  if (intent === "there") return { intent, say: `Good. ${t.say.replace(/^Go to the [^.]+\.\s*/i, "")}`, moveTo: t.pin };   // they are there: no "go to" any more
   if (intent === "far" && nav?.arrived) return { intent, say: "You are there." };
   if (intent === "far") return { intent, say: nav ? `About ${Math.max(1, Math.round(nav.metres))} metre${Math.round(nav.metres) > 1 ? "s" : ""}, ${nav.steps} step${nav.steps > 1 ? "s" : ""}.` : `It is in the ${t.room.toLowerCase()}.` };
   if (intent === "where") return { intent, say: position?.roomName ? `You are in the ${position.roomName.toLowerCase()}.${nav ? ` ${nav.say}` : ""}` : "I do not know yet. Point the camera into the room, or tell me the room." };
