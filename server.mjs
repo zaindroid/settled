@@ -11,6 +11,7 @@
 //   POST /api/cases/<id>/see?heading=           one frame of the live camera: where is the phone on the plan?
 //   POST /api/cases/<id>/tag?name=&note=        tag the spot you are at with a name and a reference frame
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,14 +26,20 @@ import { createWriter } from "./core/write.mjs";
 import { guideFor, direction, placeAt, roomSaid, checkPhoto } from "./core/guide.mjs";
 import { createPositions } from "./core/position.mjs";
 import { see, createLandmarks, createSteadier } from "./core/see.mjs";
+import { createPlans, roomsOf } from "./core/place.mjs";
+import { outlineOf } from "./core/position.mjs";
+import { scanFigure, SCAN_MAX } from "./core/scan.mjs";
+import { nodeVectoriser } from "./core/vector.mjs";
+import { svgPolygons, findRooms, planFigure } from "./twin/plan.mjs";
+import { buildTwin } from "./twin/build-twin.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ttf": "font/ttf" };
 const SECURITY = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "content-security-policy": "default-src 'self'; style-src 'self'; script-src 'self'; media-src 'self' blob: data:; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'" };
 
-export function createApp({ decide, write = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", whatsappGuest = "", dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places"), outDir = join(ROOT, "out") }) {
+export function createApp({ decide, write = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", whatsappGuest = "", vectorise = null, dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places"), outDir = join(ROOT, "out") }) {
   let live = null, replays = new Map(), guideState = {};
-  const positions = createPositions(), landmarks = createLandmarks(placesDir), steady = createSteadier();
+  const positions = createPositions(), landmarks = createLandmarks(placesDir), steady = createSteadier(), plans = createPlans(placesDir);
   const raw = (req, limit) => new Promise((done, fail) => { const chunks = []; let size = 0; req.on("data", (c) => { size += c.length; if (size > limit) { fail(Object.assign(new Error("too large"), { status: 413 })); req.destroy(); } else chunks.push(c); }); req.on("end", () => done(Buffer.concat(chunks))); req.on("error", fail); });
   const sniff = (b) => (b.length > 12 && b[0] === 0xff && b[1] === 0xd8 ? "image/jpeg" : b.length > 12 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? "image/png" : b.length > 12 && b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP" ? "image/webp" : null);
   const start = async () => { const w = loadWorld(dataDir); return { w, cases: await openDay(w, decide, { autopilot: false, write }) }; };
@@ -47,6 +54,8 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
     if (!replays.has(untilText)) { const run = (async () => { const w = loadWorld(dataDir), cases = await openDay(w, decide, { autopilot: true, write }), first = board(w, cases); return { start: first, steps: await replay(w, cases, decide, { until: at(untilText), autopilot: true, write }) }; })(); run.catch(() => replays.delete(untilText)); replays.set(untilText, run); }
     return replays.get(untilText);
   };
+  // "rooms=Bathroom,Bedroom,…": names for the rooms of a new plan, largest room first
+  const nameRooms = (figure, list) => { const names = String(list || "").split(",").map((x) => x.replace(/[<>]/g, "").trim().slice(0, 40)).filter(Boolean), rooms = figure.parts.filter((x) => x.id !== "base").sort((a, b) => parseFloat(b.role) - parseFloat(a.role)); rooms.forEach((room, i) => { if (names[i]) room.name = names[i]; }); };
   const sniffAudio = (b) => (b.length > 12 && b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WAVE" ? "audio/wav" : b.length > 4 && b.subarray(0, 4).toString() === "OggS" ? "audio/ogg" : null);
   /** The reservation a message belongs to: named directly, by a case or situation, or by the guest's name. */
   const bookingOf = (w, cases, { reservation: id, case: key, guest } = {}) => (id && reservation(w, String(id))) || (key && caseOf(cases, String(key)) && reservation(w, caseOf(cases, String(key)).reservation))
@@ -122,6 +131,35 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         if (whatsapp?.ready && out.replies.length) { try { sent = await whatsapp.send(from, out.replies.join("\n\n")); } catch (e) { sent = { sent: false, reason: e.message }; } }
         return send(res, 200, { ok: true, taken: true, guest: out.guest, via, text, replies: out.replies, sent });
       }
+      const pl = url.pathname.match(/^\/api\/units\/(unt-[a-f0-9]{6,20})\/(plan|scan|plan\/room)$/);
+      if (pl) {
+        live ||= start(); const { w } = await live, u = w.units.find((x) => x.resourceId === pl[1]);
+        if (!u) return send(res, 404, { error: "Unknown flat." });
+        const show = (plan, status = 200) => send(res, status, plan ? { has: true, unit: u.name, source: plan.source, info: plan.info || null, rooms: roomsOf(plan.figure), outline: outlineOf(plan.figure) } : { has: false, unit: u.name, source: "schematic" });
+        if (pl[2] === "plan" && req.method === "GET") return show(plans.get(u.resourceId));
+        if (pl[2] === "plan" && req.method === "DELETE") { plans.clear(u.resourceId); return show(null); }
+        if (pl[2] === "scan" && req.method === "POST") { // a 3D scan of the flat (OBJ or PLY from a scanner app): the model is in real metres
+          const up = url.searchParams.get("up"), { figure, info } = scanFigure(await raw(req, SCAN_MAX), { up: ["x", "y", "z"].includes(up) ? up : null, title: u.name });
+          nameRooms(figure, url.searchParams.get("rooms"));
+          return show(plans.set(u.resourceId, { figure, source: "scan", info }), 201);
+        }
+        if (pl[2] === "plan" && req.method === "POST") { // a flat picture of the floor plan: traced by the vector model, rooms found on the lines
+          if (!vectorise) return send(res, 503, { error: "The vector model is not set up on this server." });
+          const buf = await raw(req, 12 * 1024 * 1024), mime = sniff(buf);
+          if (!mime) return send(res, 415, { error: "Please send the plan as a JPEG, PNG or WebP picture." });
+          const traced = svgPolygons(await vectorise(`data:${mime};base64,${buf.toString("base64")}`, { unit: u.resourceId }));
+          const figure = planFigure({ ...traced, rooms: findRooms(traced), widthMetres: Math.min(200, Math.max(1, Number(url.searchParams.get("width")) || 10)), title: u.name });
+          nameRooms(figure, url.searchParams.get("rooms"));
+          return show(plans.set(u.resourceId, { figure, source: "plan photo" }), 201);
+        }
+        if (pl[2] === "plan/room" && req.method === "POST") { // a scan has no room names, and pins are placed by them
+          const plan = plans.get(u.resourceId), data = await body(req), name = String(data.name ?? "").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, 40), part = plan?.figure.parts.find((x) => x.id === data.id && x.id !== "base");
+          if (!plan) return send(res, 404, { error: "This flat has no plan yet." });
+          if (!part || !name) return send(res, 400, { error: "Give a room of this plan and a name for it." });
+          part.name = name; return show(plans.set(u.resourceId, plan));
+        }
+        return send(res, 405, { error: "This method is not supported here." });
+      }
       const approve = url.pathname.match(/^\/api\/cases\/(C\d{2,3})\/approve$/);
       if (approve && req.method === "POST") {
         live ||= start(); const { w, cases } = await live, c = cases.find((x) => x.id === approve[1]), data = await body(req);
@@ -132,14 +170,20 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         return send(res, 200, board(w, cases));
       }
       // ---- the on-site guide: where to go in the flat, what to do there, and the photo that proves it ----
-      const g = url.pathname.match(/^\/api\/cases\/(C\d{2,3}|S\d{2})\/(guide|speak|see|tag|position|position\/events|guide\/([a-z0-9-]{1,40})\/photo)$/);
+      const g = url.pathname.match(/^\/api\/cases\/(C\d{2,3}|S\d{2})\/(guide|speak|twin|see|tag|position|position\/events|guide\/([a-z0-9-]{1,40})\/photo)$/);
       if (g) {
         live ||= start(); const { w, cases } = await live, c = caseOf(cases, g[1]);
         if (!c) return send(res, 404, { error: "Unknown case." });
-        const state = (guideState[c.id] ||= {}), marks = () => landmarks.list(c.unit), guide = guideFor(w, c, state, marks()), where = () => positions.get(c.id).last;
-        const view = () => { const { figure, ...rest } = guideFor(w, c, state, marks()); return { ...rest, title: c.title, guest: c.guest, language: c.language, position: where(), say: direction(guideFor(w, c, state, marks()), where()) }; };
+        const state = (guideState[c.id] ||= {}), marks = () => landmarks.list(c.unit), figureOf = () => plans.get(c.unit)?.figure || null, guide = guideFor(w, c, state, marks(), figureOf()), where = () => positions.get(c.id).last;
+        const view = () => { const { figure, ...rest } = guideFor(w, c, state, marks(), figureOf()); return { ...rest, plan: plans.get(c.unit)?.source || "schematic", unitId: c.unit, title: c.title, guest: c.guest, language: c.language, position: where(), say: direction(guideFor(w, c, state, marks(), figureOf()), where()) }; };
         const viewL = async () => { const v = view(); return { ...v, ...(await sayIn(w, c, guide, v.say)) }; };
         if (g[2] === "guide" && req.method === "GET") return send(res, 200, await viewL());
+        if (g[2] === "twin" && req.method === "GET") { // the flat in 3D, as its own page for a frame; pins and the live position are sent to it by the host page
+          const { html, scripts } = await buildTwin(guide.figure, { labels: true });
+          const allow = scripts.map((code) => `'sha256-${createHash("sha256").update(code).digest("base64")}'`).join(" "), { "x-frame-options": _, ...headers } = SECURITY;
+          res.writeHead(200, { ...headers, "content-type": TYPES[".html"], "cache-control": "no-store", "content-security-policy": `default-src 'none'; script-src ${allow}; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'` });
+          return res.end(html);
+        }
         if (g[2] === "speak" && req.method === "GET") { // the instruction as speech, in the guest's language
           if (!speak) return send(res, 503, { error: "Text to speech is not set up on this server." });
           const v = await viewL(), audio = await speak(v.say);
@@ -147,7 +191,7 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         }
         if (g[2] === "position/events" && req.method === "GET") {
           res.writeHead(200, { ...SECURITY, "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
-          const push = async (p) => { const now = guideFor(w, c, state, marks()), told = await sayIn(w, c, now, direction(now, p)); if (!res.writableEnded) res.write(`data: ${JSON.stringify({ position: p, ...told })}\n\n`); };
+          const push = async (p) => { const now = guideFor(w, c, state, marks(), figureOf()), told = await sayIn(w, c, now, direction(now, p)); if (!res.writableEnded) res.write(`data: ${JSON.stringify({ position: p, ...told })}\n\n`); };
           push(where()); const stop = positions.subscribe(c.id, push); req.on("close", stop); return;
         }
         if (g[2] === "see" && req.method === "POST") { // one frame of the live camera
@@ -210,5 +254,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const write = fake ? null : createWriter({ generate: createGenerator({ apiKey: process.env.GEMINI_API_KEY }).generate });
   const env = process.env, voice = env.GRADIUM_API_KEY && !fake ? { listen: createListener({ apiKey: env.GRADIUM_API_KEY }).listen, speak: createSpeaker({ apiKey: env.GRADIUM_API_KEY }).speak } : {};
   const whatsapp = createWhatsApp({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_WHATSAPP_NUMBER });
-  createServer(createApp({ decide, write, ...voice, whatsapp, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "", whatsappGuest: env.WHATSAPP_GUEST || "" })).listen(port, host, () => console.log(`Settled is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
+  createServer(createApp({ decide, write, ...voice, whatsapp, vectorise: env.F13_BASE_URL && env.F13_API_KEY && !fake ? nodeVectoriser(env).vectorise : null, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "", whatsappGuest: env.WHATSAPP_GUEST || "" })).listen(port, host, () => console.log(`Settled is on http://localhost:${port}${fake ? " (stand-in reader)" : ""}`));
 }
