@@ -55,7 +55,7 @@ export function mountMap(box, outline, { onTap = null, height = 300 } = {}) {
         pen.fillStyle = "rgba(28,109,208,.3)"; pen.fill();
       }
       pen.beginPath(); pen.arc(px, py, 13, 0, Math.PI * 2); pen.fillStyle = "rgba(28,109,208,.18)"; pen.fill();
-      pen.beginPath(); pen.arc(px, py, 7, 0, Math.PI * 2); pen.fillStyle = "#1c6dd0"; pen.fill(); pen.strokeStyle = "#fff"; pen.lineWidth = 3; pen.stroke();
+      pen.beginPath(); pen.arc(px, py, 7, 0, Math.PI * 2); pen.fillStyle = "#0F0F10"; pen.fill(); pen.strokeStyle = "#D4FF3A"; pen.lineWidth = 4; pen.stroke();
     }
   }
 

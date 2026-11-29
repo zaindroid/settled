@@ -25,6 +25,7 @@ async function answer(a, yes) {
 
 function flatSheet(f) {
   sheet(shortFlat(f.name),
+    el("a", { class: "b ok setup", href: `setup.html?unit=${encodeURIComponent(f.id)}&owner=${encodeURIComponent(name)}`, text: "Set up this home →" }),
     el("div", { class: "row" }, el("span", { class: `chip ${STATE[f.state][1]}`, text: STATE[f.state][0] }), f.where ? el("span", { class: "chip", text: f.where }) : null),
     el("div", { class: "card" }, el("div", { class: "kv first" }, "Now", el("b", { text: f.guest ? f.guest.split(",")[0] : "empty" })), el("div", { class: "kv" }, "Next", el("b", { text: f.next ? f.next.replace(", ", " · ") : "—" }))),
     f.open.length ? el("p", { class: "label", text: "open" }) : null,
@@ -55,6 +56,7 @@ function paint() {
     el("div", { class: "flats" }, v.flats.map((f) => el("article", { class: "flat", tabindex: "0", onclick: () => flatSheet(f), onkeydown: (e) => { if (e.key === "Enter") flatSheet(f); } },
       el("div", { class: "row" }, el("h4", { text: shortFlat(f.name) }), el("span", { class: "grow" }), el("span", { class: `chip ${STATE[f.state][1]}`, text: STATE[f.state][0] })),
       el("div", { class: "who-now" }, el("span", { class: "av", text: f.guest ? initials(f.guest) : "–" }), el("span", { class: "clamp1", text: f.guest ? `${f.guest.split(",")[0]} · ${f.guest.split("until ")[1] ? "until " + f.guest.split("until ")[1].slice(5).split("-").reverse().join(".") : ""}` : f.next ? `empty · next ${f.next.split(", ")[1].slice(5).split("-").reverse().join(".")}` : "empty" })),
+      el("a", { class: "setuplink", href: `setup.html?unit=${encodeURIComponent(f.id)}&owner=${encodeURIComponent(name)}`, text: "3D, spots & contacts →", onclick: (e) => e.stopPropagation() }),
       f.open.length ? el("ul", { class: "opens" }, f.open.slice(0, 3).map((c) => el("li", { class: "clamp1", text: c.title.replace(` of ${f.name}`, "").replace(` in ${f.name}`, "") })), f.open.length > 3 ? el("li", { text: `+${f.open.length - 3} more` }) : null) : el("p", { class: "calm", text: "nothing open" })))),
     v.log.length ? [el("p", { class: "label", text: "lately" }), el("div", { class: "feed" }, v.log.slice(0, 6).map((l) => el("div", null, el("time", { text: l.time }), el("span", { class: "clamp1", text: `${l.flat.replace(/^\S+\s/, "")} · ${short(l.text, 80)}` }))))] : null));
 }

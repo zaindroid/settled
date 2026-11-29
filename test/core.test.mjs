@@ -262,3 +262,42 @@ test("the 3D view: walls round every room, a door between rooms that touch, the 
   assert.deepEqual(flat.parts.find((p) => p.id === "bathroom").solids.length, 1, "the flat plan itself is not changed");
   await buildTwin(f);                                                                  // the kit accepts it
 });
+
+test("the home kit: filled from the listing, edited by the owner, found by the renter, and it decides who gets the ticket", async () => {
+  const { seedKit, createHomes, spotMarks, spotsSaid, contactFor, ticketText } = await import("../core/home.mjs");
+  const { party } = await import("../core/playbook.mjs");
+  const { guideFor, direction, placeAt } = await import("../core/guide.mjs");
+  const { mkdtempSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  const w = world(), loft = "unt-a80ad179fd0b", seeded = seedKit(w, loft);
+  assert.deepEqual(seeded.spots.map((s) => s.name), ["Wi-Fi", "Main switch", "Heating"]);
+  assert.match(seeded.spots[0].note, /Lindenhof-31.*Dachboden-3376/);
+  assert.deepEqual(seedKit(w, loft).spots.map((s) => s.id), seeded.spots.map((s) => s.id), "a seeded spot keeps its id");
+  assert.equal(contactFor(seeded, "technician", "No heating, boiler F.28").name, "Haustechnik Kowalczyk");
+  assert.equal(contactFor(seeded, "cleaning").role, "cleaner");
+  assert.ok(seeded.contacts.every((c) => !c.whatsapp), "nobody from the data pack is messaged");
+  // the owner adds a spot and their own plumber, who now gets the call
+  const homes = createHomes(mkdtempSync(join(tmpdir(), "homes-")));
+  const water = homes.addSpot(w, loft, { name: "Water stop", where: "Bathroom", note: "Under the sink, turn the red tap." });
+  homes.addContact(w, loft, { role: "plumber", name: "Klempner Nord", phone: "+49 170 0000000", whatsapp: true });
+  const kit = homes.get(w, loft);
+  assert.equal(kit.contacts.filter((c) => c.role === "plumber").length, 1, "the owner's plumber replaces the default one");
+  assert.equal(kit.contacts.find((c) => c.role === "plumber").whatsapp, true);
+  assert.throws(() => homes.addContact(w, loft, { role: "wizard", name: "x" }));
+  w.kitOf = (u) => homes.get(w, u);
+  const cases = await openDay(w, fakeDecide), heating = cases.find((c) => c.situation === "S01" && c.category === "broken");
+  assert.equal(party(w, heating, "technician"), "Klempner Nord");
+  assert.match(heating.steps.find((s) => s.id === "tech").note, /Klempner Nord/);
+  assert.match(ticketText(heating, kit.contacts[0]), /ticket C\d+\nNo heating.*Lindenhof Loft 31.*Plumber/s);
+  // a renter's question finds the spot, and the guide leads there
+  assert.deepEqual(spotsSaid(kit, "Where can I turn off the water?").map((s) => s.name), ["Water stop"]);
+  assert.deepEqual(spotsSaid(kit, "Wie ist das WLAN Passwort?").map((s) => s.name), ["Wi-Fi"]);
+  assert.deepEqual(spotsSaid(kit, "thank you"), []);
+  const marks = spotMarks(w, loft, kit);
+  assert.equal(marks.find((m) => m.id === water.id).room, "bathroom");
+  const find = { id: "F01", category: "find", topic: "find", spotId: water.id, unit: loft, unitName: "Lindenhof Loft 31", reservation: null, reservations: [], title: "Find: Water stop", steps: [], timeline: [], facts: [], evidence: [], flags: {}, vars: {} };
+  const g = guideFor(w, find, {}, marks);
+  assert.equal(g.next.pinName, "Water stop");
+  assert.equal(direction(g, placeAt(g, { room: "hallway" })), "You are in the hallway. Go to the bathroom.");
+  assert.ok(homes.removeSpot(w, loft, water.id));
+  assert.ok(!homes.get(w, loft).spots.some((s) => s.id === water.id));
+});

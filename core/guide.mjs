@@ -44,6 +44,7 @@ export function guideFor(w, c, state = {}, marks = [], figure = null) {
     case "health": for (const p of pins.filter((x) => /mould/i.test(x.name))) task(p.id, "field", p, `${p.roomName}: look at the ceiling and behind the furniture. One photo of every dark patch, with something for scale.`, { ask: "A photo of the patch", shows: "a wall or ceiling, with or without dark mould patches" }); break;
     case "pest": task("mattress", "field", find(pins, /mattress/i), "Lift the sheet at the head end and look along the seam of the mattress. One close photo of the seam. Do not move the mattress out of the room.", { ask: "A close photo of the mattress seam", shows: "the seam of a mattress" }); break;
     case "wrong_info": { const m = pins.find((p) => p.status && p.status !== "operational"); task("machine", "field", m, `${m?.name || "The machine"} is in: ${m?.where?.toLowerCase() || "the flat"}. Check whether the 'defekt' note is still on it and whether it starts.`, { ask: "A photo of the machine with its display", shows: "a washing machine or appliance" }); break; }
+    case "find": { const spot = pins.find((p) => p.id === c.spotId); if (spot) task("find", "guest", spot, `${spot.name}${spot.how ? `: ${spot.how}` : "."}`); break; }
     default: break;
   }
   return { case: c.id, unit: u.name, schematic: !!place.figure.schematic, outline: outlineOf(place.figure), pins, wayIn: place.wayIn, tasks, next: tasks.find((t) => !t.done) || null, figure: place.figure };

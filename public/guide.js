@@ -7,6 +7,9 @@ import { advance, createStepDetector, compassOf } from "./pose.js";
 
 const id = new URLSearchParams(location.search).get("case") || "";
 const path = `api/cases/${encodeURIComponent(id)}`;
+// back to the app the person came from (only a page of this app)
+const back = new URLSearchParams(location.search).get("back") || "";
+if (/^(guest|owner|setup|field|desk)\.html(\?[\w=&%.-]*)?$/.test(back)) $("back").href = back;
 let guide = null, map = null, position = null, heading = null, following = false;
 
 function show(g) {

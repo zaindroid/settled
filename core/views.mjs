@@ -35,7 +35,7 @@ export function guestView(w, cases, reservationId) {
   const u = unit(w, r.unitResourceId), mine = cases.filter((c) => c.reservations.includes(r.resourceId) && c.category !== "notice");
   const steps = [...(u.accessInfo?.checkInSteps || [])].sort((a, b) => a.order - b.order);
   return {
-    guest: guestName(r), first: guestName(r).split(" ")[0], reservation: r.resourceId, flat: u.name, city: u.city, where: u.profile?.locationInBuilding || "", from: r.arrivalDate, to: r.departureDate, checkIn: r.checkInTime || "15:00", checkOut: r.checkOutTime || "10:00",
+    guest: guestName(r), first: guestName(r).split(" ")[0], reservation: r.resourceId, unit: u.resourceId, flat: u.name, city: u.city, where: u.profile?.locationInBuilding || "", from: r.arrivalDate, to: r.departureDate, checkIn: r.checkInTime || "15:00", checkOut: r.checkOutTime || "10:00",
     state: inStay(w, r) ? "staying" : arrives(r) > w.now ? "before" : "after",
     wayIn: steps.filter((s) => s.lock?.classification !== "backup").map((s) => ({ name: s.name, how: s.accessMethods?.[0]?.instructions || "" })),
     thread: lines(conversationOf(w, r.resourceId), w.now).slice(-30).map((l) => ({ at: l.at, time: hhmm(l.at), day: day(l.at), mine: l.incoming, who: l.incoming ? "You" : l.auto ? "Arbio" : l.who, text: l.text })),

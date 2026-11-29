@@ -6,7 +6,7 @@ import { record, play, stopPlaying } from "./audio.js";
 const r = new URLSearchParams(location.search).get("r") || "";
 const day = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).toLowerCase();
 const initials = (n) => n.split(/\s+/).slice(0, 2).map((w) => w[0]).join("");
-let v = null, reply = null, busy = false, rec = null;
+let v = null, reply = null, replySpots = [], kit = null, busy = false, rec = null;
 
 const toast = (text) => { const t = el("div", { class: "toast", text }); document.body.append(t); setTimeout(() => t.remove(), 2200); };
 async function speak(text) { try { const res = await fetch("api/say", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) }); if (!res.ok) throw 0; await play(await res.blob()); } catch { if ("speechSynthesis" in window) speechSynthesis.speak(new SpeechSynthesisUtterance(text)); } }
@@ -27,12 +27,14 @@ function status(p) {
     el("div", { class: "t", text: p.title }),
     el("div", { class: "prog" }, p.steps.map((s) => el("i", { "data-s": s.state }))),
     step ? el("div", { class: "now" }, el("span", { class: "dot" }), el("span", { class: "clamp1", text: step.text })) : null,
+    p.notified?.length ? el("div", { class: "notified" }, "🔔", el("span", { class: "clamp1" }, el("b", { text: p.notified[0].to }), ` notified${p.notified[0].via === "WhatsApp" ? " on WhatsApp" : ""}`)) : null,
     p.canConfirm ? el("div", { class: "btns" }, el("button", { class: "b ok", type: "button", text: "It works ✓", onclick: () => say("It works again now, thank you.") }), el("button", { class: "b no", type: "button", text: "Still broken", onclick: () => say("It is still not working.") })) : null);
 }
 
 function paint() {
   const open = v.problems.filter((p) => p.status !== "done"), p = open[0], settled = v.problems.filter((x) => x.status === "done");
   const tiles = [
+    ["🔎", "Find", () => findSheet()],
     ["🔑", "Get in", () => sheet("Getting in", ...v.wayIn.map((s, i) => el("div", { class: "step" }, el("span", { class: "n", text: String(i + 1) }), el("div", null, el("b", { text: s.name }), expandable(s.how, "s")))))],
     ["💬", "Chat", () => sheet("Messages", ...v.thread.slice(-12).map((m) => el("div", { class: `msg${m.mine ? " out" : ""}` }, el("span", { class: "by", text: `${m.mine ? "you" : m.who} · ${m.time}` }), expandable(m.text, ""))))],
     p?.guide ? ["📍", "Guide", `guide.html?case=${encodeURIComponent(p.id)}`] : null,
@@ -44,17 +46,29 @@ function paint() {
     p ? status(p) : settled.length ? el("article", { class: "card lime" }, el("div", { class: "done-ok" }, el("span", { class: "ic", text: "✓" }), el("div", null, el("b", { text: "all good" }), el("div", { class: "s clamp1", text: `${settled[0].title} · settled` }))))
       : el("article", { class: "card" }, el("div", { class: "t", text: v.state === "before" ? "see you soon" : "all quiet" }), el("div", { class: "s", text: "Anything off? Just say it." })),
     open.slice(1).map((x) => el("article", { class: "card" }, el("div", { class: "row" }, el("span", { class: "chip wait", text: "also" }), el("b", { class: "clamp1", text: x.title })))),
-    reply ? el("div", { class: "reply" }, el("span", { class: "by", text: "settled" }), expandable(reply, "")) : null,
+    reply ? el("div", { class: "reply" }, el("span", { class: "by", text: "settled" }), expandable(reply, ""), replySpots.length ? el("div", { class: "spotchips" }, replySpots.map((s) => el("button", { class: "pill lime", type: "button", text: `📍 ${s.name}`, onclick: () => findSheet(s.id) }))) : null) : null,
     el("div", { class: "tiles" }, tiles.map(([ic, name, go]) => typeof go === "string"
       ? el("a", { class: "tile", href: go, ...(go.startsWith("api/") ? { target: "_blank", rel: "noopener" } : {}) }, el("span", { class: "ic", text: ic }), name)
       : el("button", { class: "tile", type: "button", onclick: go }, el("span", { class: "ic", text: ic }), name)))));
+}
+
+// "where is the water stop?": the owner's spots, each with its one line, and a guide there by camera and voice
+async function findSheet(open = null) {
+  kit ||= await api(`api/units/${encodeURIComponent(v.unit)}/home?for=guest`).catch(() => ({ spots: [] }));
+  if (!kit.spots.length) return sheet("Find", el("p", { class: "empty", text: "Nothing set up for this flat yet. Just ask below." }));
+  const go = async (s) => { const r2 = await api(`api/units/${encodeURIComponent(v.unit)}/find`, { method: "POST", json: { spot: s.id, reservation: v.reservation } }); location.href = `${r2.guide}&back=${encodeURIComponent(location.pathname.split("/").pop() + location.search)}`; };
+  const secret = (text) => { const m = String(text).match(/password\s+(\S+?)\.?$/i); return m ? [text.slice(0, m.index + 9), el("span", { class: "secret", text: m[1] })] : [text]; };
+  sheet("Find", el("p", { class: "sub", text: "Tap one. Your phone guides you there." }), ...kit.spots.map((s) => el("article", { class: "card fspot" },
+    el("div", { class: "row" }, el("b", { text: s.name }), el("span", { class: "grow" }), s.where ? el("span", { class: "chip", text: s.where.split(",")[0].slice(0, 28) }) : null),
+    s.note && (open === s.id || kit.spots.length <= 4) ? el("div", { class: "note" }, ...secret(s.note)) : s.note ? el("button", { class: "more", type: "button", text: "show how ↓", onclick: (e) => e.currentTarget.replaceWith(el("div", { class: "note" }, ...secret(s.note))) }) : null,
+    s.guide ? el("button", { class: "b ok", type: "button", text: "Guide me there", onclick: () => go(s) }) : null)));
 }
 
 async function load() { v = await api(`api/me/guest?r=${encodeURIComponent(r)}`); $("me").textContent = initials(v.guest); paint(); }
 
 async function send(call, aloud) {
   busy = true; $("say").placeholder = "one sec…";
-  try { const res = await call(); reply = res.heard === false ? "Didn't catch that. Try again?" : (res.replies || []).at(-1) || "Got it. We're on it."; }
+  try { const res = await call(); replySpots = res.spots || []; reply = res.heard === false ? "Didn't catch that. Try again?" : (res.replies || []).at(-1) || "Got it. We're on it."; }
   catch (e) { reply = e.message; }
   busy = false; $("say").placeholder = "Tell us what's up"; await load(); scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
   if (aloud) speak(reply);

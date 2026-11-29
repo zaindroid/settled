@@ -11,6 +11,7 @@
 //   proof   the thing that makes the case really done              done only on evidence, never on someone's word
 import { unit, reservation, guestName, guests, bookingsOf, arrives, leaves, freeFlats, day, inStay, knowledgeFor, act } from "./world.mjs";
 import { canExtend } from "./findings.mjs";
+import { contactFor } from "./home.mjs";
 
 export const TEAMS = { gc: "Guest Communication", pm: "Property Management", ge: "Guest Experience", ops: "Central Ops", clean: "Cleaning partner", tech: "Technician", owner: "Owner", system: "Settled" };
 export const SLA_MINUTES = { urgent: 5, high: 120, medium: 480, low: 1440 };
@@ -18,6 +19,8 @@ export const SLA_MINUTES = { urgent: 5, high: 120, medium: 480, low: 1440 };
 /** Who to contact for a role, from people.json. */
 export function party(w, c, role) {
   const u = unit(w, c.unit), berlin = u.city === "Berlin";
+  const mine = w.kitOf?.(c.unit) && contactFor(w.kitOf(c.unit), role, `${c.topic} ${c.title} ${c.quote || ""}`);   // the home's own contacts, set up by the owner
+  if (mine) return mine.name;
   switch (role) {
     case "technician": return c.topic === "pest" ? "Schädlingsfrei Wien" : !berlin ? "Installateur Wagner" : /heating|hot water|boiler|shower|radiator|F\.?28|cold/i.test(`${c.topic} ${c.title} ${c.quote || ""}`) ? "Haustechnik Kowalczyk" : "ElektroBlitz Berlin";
     case "owner": return (w.people.find((p) => p.type === "Owner" && new RegExp(u.name.split(" ")[0], "i").test(p.description || "")) || {}).name || "the owner";
