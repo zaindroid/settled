@@ -23,6 +23,7 @@ export function createCaseLog({ clickhouseUrl = "", user = "default", password =
   };
   const memory = { events: [], calls: { requests: 0, cached: 0, ms: 0, tokens: 0 } };
   const seen = new Map(); // case id -> timeline lines already logged
+  const closed = new Set(); // cases already logged as settled
   const waiting = { [EVENTS]: [], [CALLS]: [] };
   let ready = null, timer = null, warned = false;
   const warn = (error) => { if (!warned) { warned = true; console.error(`Case log: ${error.message}. Rows are kept in ${file} instead.`); } };
@@ -80,6 +81,13 @@ export function createCaseLog({ clickhouseUrl = "", user = "default", password =
           memory.events.push(row); write(EVENTS, row); added++;
         }
         seen.set(c.id, lines.length);
+        // a case is settled when its last step is done: one row for that moment, so the desk and the log agree
+        if (c.status === "done" && !closed.has(c.id)) {
+          closed.add(c.id);
+          const last = Math.max(...(c.steps || []).map((x) => (Number.isFinite(x.at) ? x.at : new Date(x.at).getTime())).filter(Number.isFinite), -Infinity);
+          const row = { at: stamp(Number.isFinite(last) ? last : now()), case_id: c.id, unit: c.unit || "", flat: c.unitName || "", category: c.category || "", kind: "settled", by: "", text: String(c.verdict || "Done, with proof.").slice(0, 500) };
+          memory.events.push(row); write(EVENTS, row); added++;
+        }
       }
       if (memory.events.length > 20000) memory.events.splice(0, memory.events.length - 20000);
       return added;

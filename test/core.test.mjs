@@ -544,8 +544,8 @@ test("the case log: every case line once, to ClickHouse when it is set, and the 
   const { createCaseLog } = await import("../core/caselog.mjs");
   const sent = [], fetchImpl = async (url, o) => { const sql = new URL(url).searchParams.get("query"); sent.push({ sql, body: o.body, user: o.headers["x-clickhouse-user"], key: o.headers["x-clickhouse-key"] }); return { ok: true, json: async () => ({ data: [] }), text: async () => "" }; };
   const log = createCaseLog({ clickhouseUrl: "https://ch.example:8443/", user: "u", password: "p", fetchImpl, flushMs: 1 });
-  const w = world(), cases = await openDay(w, fakeDecide), lines = cases.reduce((n, c) => n + c.timeline.length, 0);
-  assert.equal(log.sweep(cases), lines);
+  const w = world(), cases = await openDay(w, fakeDecide), lines = cases.reduce((n, c) => n + c.timeline.length, 0), settled = cases.filter((c) => c.status === "done").length;
+  assert.equal(log.sweep(cases), lines + settled, "every line, and one row for each case already settled");
   assert.equal(log.sweep(cases), 0, "nothing is logged twice");
   cases[0].timeline.push({ at: w.now + 60000, kind: "proof photo", by: "guest", text: "photo accepted" });
   assert.equal(log.sweep(cases), 1);
@@ -614,4 +614,15 @@ test("a guest from anywhere: the script names the language, the model names the 
   assert.equal(await detectLanguage("Sıcak su yok", async () => ({ language: { probabilities: { tr: 0.3, az: 0.3 } } })), null, "unsure is no answer");
   assert.equal(hearingLanguage("it"), "any"); assert.equal(hearingLanguage("pt"), "pt");
   for (const code of Object.keys(LANGUAGES)) { assert.ok(LOCALE[code], code); assert.ok(isLanguage(code)); }
+});
+
+test("the case log counts a case as proven when it is settled, like the desk does", async () => {
+  const { createCaseLog } = await import("../core/caselog.mjs");
+  const { mkdtempSync } = await import("node:fs");
+  const log = createCaseLog({ file: joinPath(mkdtempSync(joinPath(tmpdir(), "log-")), "c.jsonl") });
+  const t0 = Date.UTC(2026, 10, 28, 9), c = { id: "C01", unit: "u", category: "broken", status: "open", steps: [{ at: t0 + 60e3 }], timeline: [{ at: t0, kind: "opened", text: "x" }] };
+  log.sweep([c]); assert.equal((await log.stats()).proven, 0);
+  c.status = "done"; c.steps.push({ at: t0 + 12 * 60e3 });
+  log.sweep([c]); log.sweep([c]);
+  const s = await log.stats(); assert.equal(s.proven, 1); assert.equal(s.medianMinutesToProof, 12); assert.equal(s.byKind.settled, 1);
 });
