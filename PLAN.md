@@ -60,3 +60,22 @@ missing. Work in order. Each task ends with its check passing, `npm test` green 
 - `docs/api.md`: every route with a real example response, generated from the running server.
 - Add `GET /api/events` (server-sent events) so a page can follow a replay live at a chosen speed.
 - Check: a page can show the board, play the day and approve a decision using only the documented routes.
+
+## 8. The guide on real phones
+
+- Start a https tunnel to the app (motion sensors and the microphone need https on a phone). Open
+  `guide.html?case=<id>` for S01 on an iPhone and an Android phone. Report for each: plan and pins shown, tap,
+  room chips, "Tell", "Speak", "Follow my steps" after the permission tap, the proof photo with a real photo.
+- Run `checkPhoto` on real photos: one that shows the right thing, one dark, one of something else. Tune the
+  questions in `core/guide.mjs` until all three come out right.
+- Speak in the guest's language with Gradium (`core/speak.mjs` from Kiebitz) and keep the browser voice as the
+  fallback. Laura's case (S14) speaks Italian.
+- Check: on both phones a person is guided to the boiler, takes the photo, and the task closes.
+
+## 9. Real plans and 3D
+
+- Let a unit take a plan photo or a scan file (copy the routes and `twin/build-twin.mjs` from Kiebitz). When a
+  unit has one, `core/place.mjs` uses it in place of the schematic and pins are placed by room name.
+- Show the 3D model with the pins and the live position next to the case on the desktop.
+- Check: one flat with a real plan shows the same guide on the real rooms, and the dot moves on the 3D model
+  while the phone moves.

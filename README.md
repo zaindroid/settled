@@ -18,6 +18,21 @@ A *Kümmerer* is the person who takes care of something until it is really sorte
    "The technician says it is fixed" does not close it. If the guest then says it is still broken, it reopens
    and shows both statements.
 
+## On site: the guide
+
+A case often needs someone standing in the flat: the guest at the boiler, Field Ops at a door lock, a cleaner
+with a list. `guide.html?case=<id>` is that person's screen, in any phone browser:
+
+- **The flat as a plan with pins.** Arbio's pack has no floor plans, so the plan is drawn from each unit's own
+  room list and area, and the pins come from its equipment list ("Router: hallway cupboard, top shelf") and
+  check-in steps. It shows the right rooms, not exact walls. A plan photo or a scan can replace it (`twin/plan.mjs`).
+- **Where you are.** A tap on the plan, the room you name (typed or spoken, one closed question to the model),
+  the photo you just took, and your steps and compass in between if you allow it. No app and no camera tracking.
+- **What to do there.** The next task of the case, said in one or two sentences relative to where you are:
+  "You are in the hallway. Go to the bathroom."
+- **Proof.** A task that asks for a photo is done only when the photo passes the check: usable, and showing
+  the right thing.
+
 ## Run it
 
     cp .env.example .env            # add GEMINI_API_KEY
@@ -42,6 +57,9 @@ the list of what the system actually did.
 | `core/triage.mjs` | Closed questions over a chat, the message behind each answer, updates, "If" conditions |
 | `core/playbook.mjs` | The plays: steps, teams, proof; the checks; what is written to the guest |
 | `core/cases.mjs` | Cases: open the day, work the steps, react to events, replay, the board |
+| `core/place.mjs` | A plan of each flat from its data; pins from equipment and check-in steps |
+| `core/guide.mjs` | On-site tasks per case, directions from a position, the room that was said, the proof-photo check |
+| `core/position.mjs`, `public/pose.js`, `public/map.js` | Position on the plan, steps and compass, the map |
 | `core/decide.mjs` | Client for the Gemini decision model, with a disk cache |
 | `server.mjs` | `/api/board`, `/api/replay`, `/api/cases/<id>/approve`, `/api/reset` |
 
@@ -50,5 +68,7 @@ the list of what the system actually did.
 | Service | Used for |
 |---|---|
 | Gemini `gemini-decision-1` | Reading chats, finding the message behind each answer, "If" conditions |
+
+The guide page reads aloud with the browser's own voice and uses the browser's speech recognition where it exists.
 
 No npm packages. Node 20.6 or newer.

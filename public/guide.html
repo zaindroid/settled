@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light">
+<title>Guide · Kümmerer</title><link rel="icon" href="data:,"><link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top"><h1 id="flat">Guide</h1><span class="sub" id="what"></span><a href="./">All cases</a></header>
+<main class="wrap">
+  <section class="card say" aria-live="polite">
+    <p class="now" id="now">One moment…</p>
+    <p class="why" id="why"></p>
+    <div class="row">
+      <button class="btn" id="speak" type="button">Read it to me</button>
+      <label class="btn quiet" id="photoLabel" hidden>Take the photo<input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
+    </div>
+    <div class="result" id="result" hidden></div>
+  </section>
+  <section class="card">
+    <div id="map"></div>
+    <p class="where" id="where">Tap the plan where you are, or tell me the room.</p>
+    <div class="row" id="rooms"></div>
+    <form class="field" id="sayForm"><input id="said" type="text" placeholder="Say where you are: I am in the bathroom" autocomplete="off" maxlength="200"><button class="btn quiet" type="submit">Tell</button></form>
+    <div class="row"><button class="btn quiet" id="talk" type="button">Speak</button><button class="btn quiet" id="follow" type="button">Follow my steps</button></div>
+    <p class="note" id="planNote"></p>
+  </section>
+  <section class="card"><div id="tasks"></div></section>
+</main>
+<script type="module" src="guide.js"></script>
+</body>
+</html>

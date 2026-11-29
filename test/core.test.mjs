@@ -91,3 +91,32 @@ test("a move only offers flats that are really free", () => {
   const w = world(), r = reservation(w, "rsv-3eeb36b503f1");
   for (const u of freeFlats(w, r.unitResourceId, w.now, leaves(r), 3)) assert.ok(u.maxOccupancy >= 3 && u.city === "Berlin");
 });
+
+test("the on-site guide: a plan and pins from the unit's own data, directions from where you are, proof by photo", async () => {
+  const { guideFor, direction, placeAt, roomSaid, checkPhoto } = await import("../core/guide.mjs");
+  const { schematic, pinsOf } = await import("../core/place.mjs");
+  const w = world(), cases = await openDay(w, fakeDecide);
+  for (const u of w.units) { const f = schematic(u); assert.ok(f.parts.length >= 3 && f.parts.some((p) => p.id === "hallway"), u.name); }
+  const router = pinsOf(w, "unt-467bd4d4d64f").pins.find((p) => p.name === "Router");
+  assert.equal(router.roomName, "Hallway");                       // "hallway cupboard, top shelf"
+  const c = cases.find((x) => x.situation === "S01" && x.category === "broken"), g = guideFor(w, c);
+  assert.deepEqual(g.tasks.map((t) => [t.who, t.pinName, t.room]), [["guest", "Gas boiler", "Bathroom"], ["guest", "Electric heater", "Hallway"]]);
+  assert.match(g.tasks[0].say, /reset/i);
+  assert.match(direction(g, null), /^Go to the bathroom/);
+  const hall = placeAt(g, { room: "hallway", heading_deg: 0 });
+  assert.equal(direction(g, hall), "You are in the hallway. Go to the bathroom.");
+  const heard = await roomSaid({ guide: g, text: "ok I am standing in the bathroom now", decide: fakeDecide });
+  assert.equal(heard.room, "bathroom");
+  const there = placeAt(g, { pin: "boiler" });
+  assert.equal(there.roomName, "Bathroom");
+  assert.match(direction(g, there), /^Go to the bathroom\. On the boiler/);
+  assert.equal(placeAt(g, { x: NaN, y: 2 }), null);
+  const check = await checkPhoto({ buf: Buffer.from([0xff, 0xd8, 0xff]), mime: "image/jpeg", task: g.tasks[0], decide: fakeDecide });
+  assert.equal(check.done, true);
+  const after = guideFor(w, c, { boiler: check });
+  assert.equal(after.next.pinName, "Electric heater");
+  // the lock case sends Field Ops to the door; the cleaning case asks for a photo per room
+  const lock = guideFor(w, cases.find((x) => x.category === "weak_lock"));
+  assert.deepEqual([lock.tasks[0].who, lock.tasks[0].pinName], ["field", "Apartment door"]);
+  assert.ok(lock.wayIn.some((s) => s.backup && /key box/i.test(s.how)));
+});

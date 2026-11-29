@@ -46,6 +46,9 @@ export async function fakeDecide(input, questions) {
     else if (key === "wants_money" && n) out[key] = noul(NOUL.wants_money.test(line));
     else if (key === "holds") out[key] = noul(holds(ins.match(/true: "(.+)"\?$/)?.[1] || "", text));
     else if (/^e\d+$/.test(key)) { const meaning = ins.split("? ").slice(1).join("? "), cat = ORDER.find((k) => meaning.startsWith(CATEGORY_TEXT[k] || "\0")); out[key] = noul(cat ? WORDS[cat].test(line) : NOUL.risk.test(line) || NOUL.promise.test(line)); }
+    else if (key === "room") { const said = (text.match(/says: "(.*)"/s)?.[1] || "").toLowerCase(); const hit = Object.entries(q.criteria).find(([k, d]) => k !== "unclear" && d.toLowerCase().replace(/^they are in or at: |\.$/g, "").split(/\s+/).some((word) => word.length > 3 && !["room", "with"].includes(word) && new RegExp(`\\b${word}\\b`).test(said))); out[key] = choice(hit ? hit[0] : "unclear", Object.keys(q.criteria)); }
+    else if (key === "shows") out[key] = noul(true);
+    else if (["dark", "blurred", "glare"].includes(key)) out[key] = noul(false);
     else if (NOUL[key]) out[key] = noul(NOUL[key].test(key === "promise" ? text : guest));
     else out[key] = q.type === "choice" ? choice(Object.keys(q.criteria)[0], Object.keys(q.criteria), 0.4) : noul(false);
   }
