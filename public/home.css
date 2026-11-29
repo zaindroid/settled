@@ -202,3 +202,39 @@ i.serif,.serif{font-family:Accent,Georgia,serif;font-style:italic;font-weight:40
 .fspot .note{font-size:15px}
 .fspot .b{height:46px}
 .secret{font-variant-numeric:tabular-nums;background:var(--acc);padding:0 6px;border-radius:6px;font-weight:600}
+
+/* ---- layout: phone first, then desktop ---- */
+.side{display:none}
+.panel{background:var(--card);border-radius:var(--r);padding:20px}
+.panel h3{font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin-bottom:6px}
+.srow{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.srow:first-of-type{border-top:0}
+.srow > div{flex:1;min-width:0}
+.srow .s{font-size:14px;color:var(--soft)}
+.thread{max-height:46vh;overflow:auto;display:flex;flex-direction:column}
+@media (min-width:980px){
+  .renter{display:grid;grid-template-columns:440px minmax(0,1fr);gap:28px;max-width:1120px;margin:0 auto;padding:0 22px;align-items:start}
+  .renter .app{max-width:none;margin:0;padding:6px 0 120px}
+  .renter .side{display:flex;flex-direction:column;gap:14px;position:sticky;top:84px;padding-top:70px}
+  .talk{left:max(22px,calc(50% - 538px));transform:none;width:440px}
+  .tiles .tile:nth-child(1),.tiles .tile:nth-child(3){display:none}   /* Find and Chat are on the side */
+  .tiles{grid-template-columns:repeat(3,1fr)}
+  .app.wide{padding-left:22px;padding-right:22px}
+  .hi{font-size:64px}
+}
+@media (max-width:520px){
+  .top{padding:14px 16px}
+  .app{padding:4px 14px 120px}
+  .hi{font-size:44px}
+  .stats{grid-template-columns:repeat(3,1fr)}
+  .stat{padding:14px 12px}.stat b{font-size:30px}.stat span{font-size:12.5px}
+  .card{padding:18px}
+  .card .t{font-size:20px}
+  .flats,.asks,.grid2{grid-template-columns:1fr}
+  .seg{display:flex;width:100%}.seg button{flex:1;padding:0 8px}
+  .path{padding:22px;min-height:200px}.path h2{font-size:36px}
+  .land{padding-top:2vh}.paths{margin-top:26px}
+  .talk{bottom:14px;width:calc(100% - 24px)}
+  .tile{padding:14px 4px;font-size:12px}.tile .ic{width:36px;height:36px}
+  .sheet{max-height:88vh}
+}

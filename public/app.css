@@ -52,3 +52,35 @@ button,input{font:inherit}
 .cam video{display:block;width:100%;max-height:46vh;object-fit:cover;border-radius:18px;margin-top:12px;background:#000}
 .row.first{margin-top:0;align-items:center}
 .cam .note{flex:1;min-width:140px}
+
+/* the voice guide: a button to start, a caption under it */
+.say.voice{display:flex;flex-direction:column;align-items:center;text-align:center;padding:26px 18px 18px}
+.orb{position:relative;width:112px;height:112px;border-radius:50%;border:0;background:none;cursor:pointer;display:grid;place-items:center}
+.orb .core{position:relative;z-index:1;width:88px;height:88px;border-radius:50%;background:var(--acc);display:grid;place-items:center;transition:transform .2s}
+.orb .core svg{width:34px;height:34px}
+.orb .ring{position:absolute;inset:0;border-radius:50%;border:2px solid var(--acc);opacity:.35}
+.orb[data-state="idle"] .ring{animation:breathe 2.4s ease-in-out infinite}
+.orb[data-state="speaking"] .core{animation:talk .55s ease-in-out infinite alternate}
+.orb[data-state="speaking"] .ring{animation:ping 1.2s infinite}
+.orb[data-state="listening"] .ring{opacity:.6}
+.orb[data-state="asking"] .core{background:var(--bad)}
+.orb[data-state="asking"] .ring{border-color:var(--bad);animation:ping 1s infinite}
+@keyframes breathe{50%{transform:scale(1.08);opacity:.7}}
+@keyframes talk{to{transform:scale(1.08)}}
+@keyframes ping{from{transform:scale(.85);opacity:.9}to{transform:scale(1.25);opacity:0}}
+.say .state{margin-top:12px;font-size:15px;font-weight:600;color:#fff}
+.say .now{margin-top:10px;font-size:15px;line-height:1.4;font-weight:400;color:#a9a9a4;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;max-width:40ch}
+.say .why{display:none}
+.say .row{justify-content:center}
+
+/* phone: one column. Desktop: the voice and the camera on the left, the plan on the right. */
+@media (min-width:980px){
+  .wrap{max-width:1180px;display:grid;grid-template-columns:400px minmax(0,1fr);gap:16px;align-items:start;padding-top:14px}
+  .say,.cam,.steps{grid-column:1}
+  .plan{grid-column:2;grid-row:1/span 3;position:sticky;top:84px}
+}
+@media (max-width:520px){
+  .top{padding:12px 14px}.top .sub{display:none}
+  .orb{width:96px;height:96px}.orb .core{width:76px;height:76px}
+  .say .now{font-size:14px}
+}

@@ -16,12 +16,13 @@ function show(g) {
   guide = g; position = g.position || position;
   $("flat").textContent = g.unit; $("what").textContent = g.title;
   $("now").textContent = g.say;
+  announce();
   const t = g.next;
   $("why").textContent = t ? `${t.who === "guest" ? "For the guest" : t.who === "cleaner" ? "For the cleaner" : "For the person on site"} · ${t.pinName}, ${t.room}${position?.reason ? ` · you: ${position.reason}` : ""}` : "";
   $("photoLabel").hidden = !t?.photo;
   if (t?.photo) $("photoLabel").firstChild.textContent = t.photo.ask;
   if (!map) {
-    map = mountMap($("map"), g.outline, { onTap: (p) => move({ ...p, heading_deg: heading, source: "tap" }), height: 340 });
+    map = mountMap($("map"), g.outline, { onTap: (p) => move({ ...p, heading_deg: heading, source: "tap" }), height: innerWidth >= 980 ? 560 : 340 });
     $("rooms").replaceChildren(...g.outline.rooms.map((r) => el("button", { class: "chip", type: "button", "data-room": r.id, text: r.name, onclick: () => move({ room: r.id, source: "room" }) })));
     $("planNote").textContent = g.schematic ? "This plan is drawn from the flat's room list and area. It shows the right rooms, not exact walls." : "";
   }
@@ -46,39 +47,55 @@ function unlock() {
   try { player.src = SILENCE; player.play().catch(() => {}); } catch { /* no sound on this device */ }
   try { if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } } catch { /* fine */ }
 }
-function browserVoice(text) {
-  if (!("speechSynthesis" in window)) return;
+function browserVoice(text, done = () => {}) {
+  if (!("speechSynthesis" in window)) return done();
   speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text); u.lang = LOCALE[guide?.sayLanguage] || "en-GB"; u.rate = 0.98; speechSynthesis.speak(u);
+  const u = new SpeechSynthesisUtterance(text); u.lang = LOCALE[guide?.sayLanguage] || "en-GB"; u.rate = 0.98; u.onend = done; u.onerror = done; speechSynthesis.speak(u);
+}
+// The voice guide: once started, every new instruction is spoken by itself. The text is only a caption.
+let voiceOn = false, lastSpoken = "";
+const orbState = (s) => { $("orb").dataset.state = s; $("state").textContent = { idle: "Tap. I'll talk you there.", speaking: "Speaking…", listening: "Guiding you. Walk, I'll tell you what's next.", asking: "Listening…" }[s]; };
+function announce(force = false) {
+  if (!voiceOn) return;
+  const text = $("now").textContent;
+  if (text && (force || text !== lastSpoken)) { lastSpoken = text; speak(); }
 }
 async function speak() {
   const text = $("now").textContent, turn = ++speakTurn;
   if (!text) return;
+  const done = () => { if (turn === speakTurn) orbState(voiceOn ? "listening" : "idle"); };
+  orbState("speaking");
   try { speechSynthesis?.cancel(); player.pause(); } catch { /* nothing was playing */ }
   if (serverVoice) {
     try {
       const control = new AbortController(), timer = setTimeout(() => control.abort(), 6000);
       const res = await fetch(`${path}/speak`, { signal: control.signal }); clearTimeout(timer);
       if (res.status === 503) serverVoice = false;
-      if (res.ok && turn === speakTurn) { const url = URL.createObjectURL(await res.blob()); player.src = url; player.onended = () => URL.revokeObjectURL(url); await player.play(); return; }
+      if (res.ok && turn === speakTurn) { const url = URL.createObjectURL(await res.blob()); player.src = url; player.onended = () => { URL.revokeObjectURL(url); done(); }; await player.play(); return; }
     } catch { /* fall back to the browser's voice below */ }
   }
-  if (turn === speakTurn) browserVoice(text);
+  if (turn === speakTurn) browserVoice(text, done); else done();
 }
+$("orb").addEventListener("click", () => {
+  unlock();
+  if (!voiceOn) { voiceOn = true; $("orb").setAttribute("aria-label", "Repeat"); if (!stream && navigator.mediaDevices?.getUserMedia) $("live").click(); }   // the same tap starts the camera and the sensors
+  announce(true);
+});
 document.addEventListener("pointerdown", unlock, { once: true, capture: true });
 
 // where you are, from what you say
 $("sayForm").addEventListener("submit", async (e) => {
   e.preventDefault(); const text = $("said").value.trim(); if (!text) return;
   $("said").value = "";
-  try { const g = await api(`${path}/position`, { method: "POST", json: { said: text } }); show(g); if (!g.heard) $("where").textContent = "I could not tell the room from that. Tap the plan or pick the room."; else speak(); } catch (err) { $("where").textContent = err.message; }
+  try { const g = await api(`${path}/position`, { method: "POST", json: { said: text } }); show(g); if (!g.heard) $("where").textContent = "I could not tell the room from that. Tap the plan or pick the room."; else announce(true); } catch (err) { $("where").textContent = err.message; }
 });
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 $("talk").hidden = !Recognition;
 $("talk").addEventListener("click", () => {
+  unlock(); voiceOn = true; orbState("asking");
   const r = new Recognition(); r.lang = LOCALE[guide?.language] || "en-GB"; r.interimResults = false; $("talk").dataset.on = "1";
   r.onresult = (ev) => { $("said").value = ev.results[0][0].transcript; $("sayForm").requestSubmit(); };
-  r.onend = () => { $("talk").dataset.on = ""; }; r.onerror = () => { $("talk").dataset.on = ""; $("where").textContent = "I did not hear that. Type it instead."; };
+  r.onend = () => { $("talk").dataset.on = ""; if ($("orb").dataset.state === "asking") orbState("listening"); }; r.onerror = () => { $("talk").dataset.on = ""; $("where").textContent = "I did not hear that. Type it instead."; };
   r.start();
 });
 
@@ -128,7 +145,7 @@ $("photo").addEventListener("change", async () => {
   } catch (e) { box.dataset.ok = "0"; box.textContent = e.message; }
   $("photo").value = "";
 });
-$("speak").addEventListener("click", speak);
+$("speak").addEventListener("click", () => { unlock(); voiceOn = true; announce(true); });
 
 // ---- live camera: a frame every second or so says which room and which landmarks are in view ----
 let stream = null, looking = false, lastSaid = "", lookTimer = 0, lookMs = 0;
@@ -150,7 +167,7 @@ async function look() {
         $("seen").textContent += ` (${lookMs} ms)`;
         if (s.moved) position = g.position;
         show(g);
-        if (g.say !== lastSaid) { lastSaid = g.say; speak(); }   // speaks only when the instruction changes
+        // show() spoke it if the instruction changed
       }
     } catch (e) { $("seen").textContent = e.message; }
     looking = false;
@@ -189,5 +206,5 @@ $("tagForm").addEventListener("submit", async (e) => {
 try {
   show(await api(`${path}/guide`));
   const live = new EventSource(`${path}/position/events`);
-  live.onmessage = (m) => { const d = JSON.parse(m.data); if (d.position && !following) { position = d.position; map?.setPosition(position); } if (d.say) { $("now").textContent = d.say; if (guide) guide.sayLanguage = d.sayLanguage || guide.sayLanguage; } };
+  live.onmessage = (m) => { const d = JSON.parse(m.data); if (d.position && !following) { position = d.position; map?.setPosition(position); } if (d.say) { $("now").textContent = d.say; if (guide) guide.sayLanguage = d.sayLanguage || guide.sayLanguage; announce(); } };
 } catch (e) { $("now").textContent = e.message; }
