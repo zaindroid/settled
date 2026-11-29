@@ -396,3 +396,25 @@ test("door instructions stay locked until the guest's phone is verified", async 
     assert.equal((await j(`/api/me/guest?r=rsv-198d6c3f0eda`, { headers: { "x-settled-pass": ok.pass } }))[1].locked, true, "another guest's doors stay locked");
   } finally { server.close(); }
 });
+
+test("the owner's portal opens only after a code to the owner's phone, and only for that owner", async () => {
+  const { createApp } = await import("../server.mjs"); const { createVerify } = await import("../core/vonage.mjs"); const http = await import("node:http");
+  const lines = [], app = createApp({ decide: fakeDecide, verify: createVerify({ log: (l) => lines.push(l) }) });
+  const server = http.createServer(app).listen(0); await new Promise((r) => server.once("listening", r));
+  const base = `http://127.0.0.1:${server.address().port}`, post = (path, json, cookie = "") => fetch(base + path, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify(json) });
+  try {
+    assert.equal((await fetch(`${base}/api/me/owner?name=Sabine%20Reiter`)).status, 403, "no portal without signing in, whatever the address says");
+    assert.equal((await post("/api/signin", { role: "owner", id: "Sabine Reiter" })).status, 400, "an owner cannot sign in without the code");
+    const started = await (await post("/api/verify/start", { owner: "Sabine Reiter" })).json();
+    assert.match(started.sentBy, /never texted/, "a demo-data number gets no text message");
+    assert.equal(JSON.stringify(started).includes(lines.at(-1).slice(-4)), false, "the code never goes to the page");
+    assert.equal((await post("/api/verify/check", { id: started.id, code: "0000" === lines.at(-1).slice(-4) ? "1111" : "0000" })).status, 403);
+    const ok = await post("/api/verify/check", { id: started.id, code: lines.at(-1).slice(-4) }), cookie = ok.headers.get("set-cookie").split(";")[0];
+    assert.equal(ok.status, 200);
+    const portal = await (await fetch(`${base}/api/me/owner?name=Mehmet%20Aksoy`, { headers: { cookie } })).json();
+    assert.equal(portal.owner, "Sabine Reiter", "the signed-in owner, never the one in the address");
+    assert.ok(portal.flats.every((f) => /Hofgarten/.test(f.name)));
+    assert.equal((await fetch(`${base}/api/units/unt-a80ad179fd0b/home`, { headers: { cookie } })).status, 403, "another owner's home is refused");
+    assert.equal((await fetch(`${base}/api/me/owner`, { headers: { cookie: cookie.replace(/.$/, "x") } })).status, 403, "a changed cookie is worth nothing");
+  } finally { server.close(); }
+});
