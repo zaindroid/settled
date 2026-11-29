@@ -214,7 +214,7 @@ export async function replay(w, cases, decide, { until = Infinity, autopilot = t
     let fired = true;
     if (event.conditional) { w.now = at(event.at); const log = w.log.filter((x) => cases.some((c) => c.id === x.caseId && (c.situation === event.situation))); fired = await conditionHolds({ condition: event.conditional, log, decide }); }
     if (fired) await happen(w, cases, event, decide, { autopilot });
-    const entry = { at: event.at, situation: event.situation, kind: event.kind, by: event.by, text: event.text, fired, board: board(w, cases) };
+    const entry = { at: event.at, situation: event.situation, kind: event.kind, by: event.by, text: event.text, fired, board: JSON.parse(JSON.stringify(board(w, cases))) }; // a copy: the board as it was at this moment
     steps.push(entry); onStep?.(entry);
   }
   return steps;

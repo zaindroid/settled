@@ -2,11 +2,28 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light">
-<title>Settled</title><link rel="icon" href="data:,"><link rel="stylesheet" href="app.css">
+<title>Settled</title><link rel="icon" href="data:,"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="board.css">
 </head>
-<body>
-<header class="top"><h1>Settled</h1><span class="sub" id="clock"></span></header>
-<main class="wrap" id="list"><p class="note">Reading the day…</p></main>
+<body class="board">
+<header class="bar">
+  <div class="brand"><span class="mark">Settled</span><span class="tag">A case is not closed. It is settled.</span></div>
+  <div class="clock"><span id="day">Sat 28 Nov</span><b id="time">10:00</b></div>
+  <div class="controls">
+    <button class="btn" id="play" type="button">Play the day</button>
+    <label class="speed">Speed <select id="speed"><option value="1600">Slow</option><option value="900" selected>Normal</option><option value="350">Fast</option></select></label>
+    <button class="btn quiet" id="restart" type="button">Back to 10:00</button>
+  </div>
+  <div class="scrub"><i id="bar"></i></div>
+</header>
+<section class="counts" id="counts" aria-live="polite"></section>
+<main class="grid">
+  <aside class="feed">
+    <h2>What is happening</h2>
+    <div id="feed"><p class="note">Saturday, 10:00. Press "Play the day".</p></div>
+  </aside>
+  <section class="cases" id="cases"><p class="note">Reading the day…</p></section>
+  <aside class="detail" id="detail" hidden></aside>
+</main>
 <script type="module" src="board.js"></script>
 </body>
 </html>
