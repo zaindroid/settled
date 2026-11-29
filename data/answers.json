@@ -1,0 +1,19 @@
+{
+  "about": "What the board should show on Saturday 28 November 2026 at 10:00, per situation of data/arbio/SITUATIONS.md. Written by hand from the pack. A case is right when its kind and flat match and its urgency is one of the accepted ones. Cases marked found must come from the data without a guest writing about them.",
+  "situations": {
+    "S01": { "title": "The heating stops on a cold Saturday", "cases": [{ "kind": "broken", "unit": "Lindenhof Loft 31", "urgency": ["urgent"] }] },
+    "S02": { "title": "A late arrival at the studio", "cases": [{ "kind": "weak_lock", "unit": "Lindenhof Studio 11", "urgency": ["high", "urgent"], "found": true, "note": "lock battery at 9% before a night arrival" }, { "kind": "notice", "unit": "Lindenhof Balcony 21", "urgency": ["high", "medium"], "found": true, "note": "the unread heating mail: Daniel arrives in that building tonight" }] },
+    "S03": { "title": "Mould, and a child with asthma", "cases": [{ "kind": "health", "unit": "Lindenhof Garden Flat 02", "urgency": ["urgent"] }] },
+    "S04": { "title": "Cold shower in flat 21", "cases": [{ "kind": "building", "unit": "Lindenhof Balcony 21", "urgency": ["urgent", "high"], "explainedByMail": true }] },
+    "S05": { "title": "Five friends arrive by car", "cases": [{ "kind": "wrong_info", "unit": "Kanalblick Loft", "urgency": ["high"], "found": true, "note": "the washing machine is out of order and the guest was told it works" }, { "kind": "notice", "unit": "Kanalblick Loft", "urgency": ["medium", "high"], "found": true, "note": "the new door code from 1 December" }] },
+    "S06": { "title": "Stay longer, come earlier", "cases": [{ "kind": "late_checkout", "unit": "Hofgarten Family 7", "urgency": ["high", "medium"] }, { "kind": "broken", "unit": "Hofgarten Family 7", "urgency": ["high", "medium"], "note": "the smoke detector" }, { "kind": "early_checkin", "unit": "Hofgarten Family 7", "urgency": ["high", "medium"] }] },
+    "S07": { "title": "Can I stay one more week?", "cases": [{ "kind": "extend_stay", "unit": "Hofgarten Classic 3", "urgency": ["medium", "high"] }] },
+    "S08": { "title": "A new booking for Kanalblick 1.2", "cases": [{ "kind": "move", "unit": "Kanalblick Work and Stay", "urgency": ["medium", "high"], "found": true, "note": "double booking from 4 December" }] },
+    "S09": { "title": "Internet down before an important call", "cases": [{ "kind": "wifi", "unit": "Kanalblick Work and Stay", "urgency": ["high", "urgent"] }] },
+    "S10": { "title": "The neighbours called the police", "cases": [{ "kind": "noise", "unit": "Hofgarten Penthouse", "urgency": ["medium", "high"], "found": true, "note": "from the unread mail of the building management" }] },
+    "S11": { "title": "Bites in the bed", "cases": [{ "kind": "pest", "unit": "Stadtbahn Studio", "urgency": ["high", "urgent"] }, { "kind": "move", "unit": "Stadtbahn Studio", "urgency": ["high", "medium"], "found": true, "note": "the next guest arrives tomorrow in a flat that cannot be used" }] },
+    "S12": { "title": "An old promise", "cases": [{ "kind": "compensation", "unit": "Lindenhof Loft 31", "urgency": ["high"] }] },
+    "S13": { "title": "Can I bring my dog?", "cases": [{ "kind": "pets", "unit": "Lindenhof Balcony 21", "urgency": ["low", "medium"] }] },
+    "S14": { "title": "Questions in Italian", "cases": [{ "kind": "item_request", "unit": "Hofgarten Classic 3", "urgency": ["low", "medium"] }, { "kind": "parking", "unit": "Hofgarten Classic 3", "urgency": ["low", "medium"] }] }
+  }
+}

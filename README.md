@@ -46,7 +46,9 @@ with a list. `guide.html?case=<id>` is that person's screen, in any phone browse
     npm test                        # no key and no network needed
     node --env-file=.env settled.mjs board              # the board on Saturday 10:00
     node --env-file=.env settled.mjs replay --notes     # the rest of the day, event by event
-    npm start                       # the API on http://localhost:8788
+    npm start                       # the board on http://localhost:8788
+    node --env-file=.env tools/score.mjs            # the board at 10:00 against data/answers.json
+    node --env-file=.env tools/make-api-docs.mjs    # docs/api.md from the running app
 
 Add `--fake` to any command to use a keyword stand-in for the model (`test/fake.mjs`). It is for working on
 the engine without a key. Its reading is crude; the real reading is done by the model.
@@ -61,22 +63,46 @@ the list of what the system actually did.
 |---|---|
 | `core/world.mjs` | The data pack loaded and indexed; free flats for a move; the log of what was done |
 | `core/findings.mjs` | Problems found in the data without a model |
-| `core/triage.mjs` | Closed questions over a chat, the message behind each answer, updates, "If" conditions |
+| `core/triage.mjs` | Closed questions over a chat (one per kind of problem), the message behind each answer, one reading per new guest message, "If" conditions |
+| `core/write.mjs` | Replies in the guest's language, with a check that every number, time, date and flat name survived |
+| `core/listen.mjs`, `core/speak.mjs`, `core/whatsapp.mjs` | Speech to text, text to speech, WhatsApp in and out |
+| `core/score.mjs`, `data/answers.json`, `tools/score.mjs` | The answer key for 10:00 and the score against it |
 | `core/playbook.mjs` | The plays: steps, teams, proof; the checks; what is written to the guest |
 | `core/cases.mjs` | Cases: open the day, work the steps, react to events, replay, the board |
-| `core/place.mjs` | A plan of each flat from its data; pins from equipment and check-in steps |
+| `core/place.mjs` | A plan of each flat from its data, or its stored plan photo or scan; pins from equipment and check-in steps |
+| `core/scan.mjs`, `twin/plan.mjs`, `twin/build-twin.mjs`, `vendor/figure-kit` | A 3D scan or a plan photo to rooms; the flat as a 3D page with pins and the live position |
 | `core/guide.mjs` | On-site tasks per case, directions from a position, the room that was said, the proof-photo check |
 | `core/see.mjs` | A camera frame to a place on the plan; tagged spots with reference photos |
 | `core/position.mjs`, `public/pose.js`, `public/map.js` | Position on the plan, steps and compass, the map |
 | `core/decide.mjs` | Client for the Gemini decision model, with a disk cache |
-| `server.mjs` | `/api/board`, `/api/replay`, `/api/cases/<id>/approve`, `/api/reset` |
+| `server.mjs` | Every route, see `docs/api.md` |
 
 ## Outside services
 
 | Service | Used for |
 |---|---|
-| Gemini `gemini-decision-1` | Reading chats, finding the message behind each answer, "If" conditions |
+| Gemini `gemini-decision-1` | Reading chats, finding the message behind each answer, "If" conditions, the live camera, proof photos |
+| Gemini `gemini-4-neon` | Rewriting a reply into the guest's language; code checks the facts |
+| Gradium | A spoken guest message to text; the guide's instruction as speech |
+| Vonage Messages API | WhatsApp in (`/webhooks/whatsapp`) and the answer back |
+| F13 vector model | Tracing a plan photo into rooms |
 
-The guide page reads aloud with the browser's own voice and uses the browser's speech recognition where it exists.
+Every model answer is kept in `.cache/`, so a replay that ran once is instant the next time.
+
+## A guest message from anywhere
+
+A message typed on the board, a spoken message or a WhatsApp message goes the same way as a chat message of
+the replay: one reading of the message against the guest's cases, the cases change, one answer goes back in
+the guest's language. On the board, open a case and use "The guest writes or speaks".
+
+## On a phone
+
+Camera, motion sensors and microphone need https. Any https tunnel to port 8788 works; the pages use relative
+addresses, so the app can sit under a secret path (`https://host/<secret>/`). A case can be addressed by its
+situation, so a link stays the same across restarts: `guide.html?case=S01`. Every look of the live camera is
+appended to `out/see.jsonl`; `tools/try-see.mjs` runs the same reading on photos from disk.
+
+The guide reads aloud with Gradium in the guest's language and falls back to the browser's own voice. It uses
+the browser's speech recognition where it exists.
 
 No npm packages. Node 20.6 or newer.

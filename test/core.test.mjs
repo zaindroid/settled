@@ -228,3 +228,19 @@ test("a reply is only sent in the guest's language when every number, time, date
   assert.match(line.source, /^Hi Laura/);
   assert.ok(w.log.some((x) => x.kind === "message" && x.to === "Laura Bianchi" && /^Hi Laura/.test(x.text) && /^IT: /.test(x.sent)));
 });
+
+test("the score names what is right, wrong, missing and extra against the answer key", async () => {
+  const { score } = await import("../core/score.mjs");
+  const { readFileSync } = await import("node:fs");
+  const key = { situations: { S01: { title: "Heating", cases: [{ kind: "broken", unit: "Loft", urgency: ["urgent"] }] }, S02: { title: "Lock", cases: [{ kind: "weak_lock", unit: "Studio", urgency: ["high"], found: true }, { kind: "notice", unit: "Studio", urgency: ["high"] }] } } };
+  const cases = [{ id: "C01", situation: "S01", category: "broken", unit: "Loft", urgency: "urgent", title: "No heating" }, { id: "C02", situation: "S02", category: "weak_lock", unit: "Studio", urgency: "medium", proactive: false, title: "Lock" }, { id: "C03", situation: "S01", category: "parking", unit: "Loft", urgency: "low", title: "Old topic" }];
+  const r = score(cases, key);
+  assert.deepEqual(r.totals, { right: 1, wrong: 1, missing: 1, extra: 1, situationsRight: 0, situations: 2 });
+  assert.match(r.rows[1].wrong[0], /urgency is medium, expected high; should be found in the data/);
+  assert.match(r.rows[1].missing[0], /notice in Studio/);
+  assert.match(r.rows[0].extra[0], /C03 parking/);
+  // the answer key covers all 14 situations of the pack, each with a flat that exists
+  const answers = JSON.parse(readFileSync("data/answers.json", "utf8")), w = world();
+  assert.equal(Object.keys(answers.situations).length, 14);
+  for (const s of Object.values(answers.situations)) for (const c of s.cases) { assert.ok(w.units.some((u) => u.name === c.unit), c.unit); assert.ok(PLAYS[c.kind], c.kind); }
+});

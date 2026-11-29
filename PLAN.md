@@ -1,5 +1,11 @@
 # Build plan
 
+Status on 29 November: tasks 1 to 7 and 9 are done and checked with the real services, with these gaps:
+WhatsApp is only tried with a webhook sent by hand (the Vonage sandbox number is not set and its webhook
+points at another app); the live camera is tuned on photos from disk, a walk through a real flat with a
+phone is still to do (task 8); WebXR tracking on Android is not built; a plan photo needs a flat picture
+(the four-corner step of Kiebitz was not copied).
+
 The engine works end to end with the stand-in reader. These tasks prove it with the real model and add what is
 missing. Work in order. Each task ends with its check passing, `npm test` green and one commit.
 
