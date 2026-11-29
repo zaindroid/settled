@@ -41,6 +41,7 @@ import { svgPolygons, findRooms, planFigure } from "./twin/plan.mjs";
 import { buildTwin } from "./twin/build-twin.mjs";
 import { walled } from "./twin/walls.mjs";
 import { createLimiter, groupOf, LIMITS_PER_MINUTE } from "./core/limit.mjs";
+import { LANGUAGES, LOCALE, isLanguage, nameOf, detectLanguage, hearingLanguage, HEARD as SPOKEN_BY_SERVER } from "./core/lang.mjs";
 import { createCaseLog } from "./core/caselog.mjs";
 import { createLookup, applianceOf, helpQuery } from "./core/lookup.mjs";
 
@@ -176,11 +177,11 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
   const said = new Map();
   async function sayIn(w, c, guide, text) {
     const lang = c.language || "en";
-    if (!write || lang === "en" || guide.next?.who !== "guest") return { say: text, sayLanguage: "en" };
+    if (!write || lang === "en" || guide.next?.who !== "guest") return { say: text, sayLanguage: "en", sayLocale: LOCALE.en };
     const key = `${lang}\n${text}`;
     if (!said.has(key)) said.set(key, write({ text, language: lang, keep: w.units.map((u) => u.name) }).then((o) => (o.ok ? o.text : null)).catch(() => null));
     const out = await said.get(key);
-    return out ? { say: out, sayLanguage: lang, saySource: text } : { say: text, sayLanguage: "en" };
+    return out ? { say: out, sayLanguage: lang, sayLocale: LOCALE[lang] || LOCALE.en, saySource: text } : { say: text, sayLanguage: "en", sayLocale: LOCALE.en };
   }
 
   const limiter = createLimiter();
@@ -218,6 +219,7 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         return send(res, 200, { role: "guest", id: me.id, name: stays[0] ? guestName(stays[0]) : "", stays: stays.map((r) => ({ id: r.resourceId, flat: w.units.find((u) => u.resourceId === r.unitResourceId)?.name || "", from: r.arrivalDate, to: r.departureDate, now: inStay(w, r) })) });
       }
       // the numbers of the case log: what happened on the cases and how long proof took
+      if (url.pathname === "/api/languages" && req.method === "GET") return send(res, 200, { languages: Object.entries(LANGUAGES).map(([code, name]) => ({ code, name })) });
       if (url.pathname === "/api/stats" && req.method === "GET") {
         if (me) return deny(res);   // the desk's view, not an owner's or a guest's
         if (!caselog) return send(res, 200, { store: "none" });
@@ -373,7 +375,7 @@ It opens the way in to ${w.units.find((u) => u.resourceId === r.unitResourceId)?
         if (!listen) return send(res, 503, { error: "Speech to text is not set up on this server." });
         const buf = await raw(req, 6 * 1024 * 1024), mime = sniffAudio(buf);
         if (!mime) return send(res, 415, { error: "Please send the recording as WAV or Ogg Opus." });
-        const heard = await listen(buf, mime, { language: languageOf(w, r) });
+        const heard = await listen(buf, mime, { language: hearingLanguage(languageOf(w, r)) });
         if (!heard.text) return send(res, 200, { guest: guestName(r), via: "voice", text: "", replies: [], heard: false });
         return send(res, 200, { ...(await guestSays(r, heard.text, "voice")), heard: true });
       }
@@ -395,7 +397,7 @@ It opens the way in to ${w.units.find((u) => u.resourceId === r.unitResourceId)?
         }
         const r = w.reservations.filter((x) => sameNumber(x.guest?.phone, from)).sort((a, b) => inStay(w, b) - inStay(w, a))[0] || bookingOf(w, cases, { reservation: whatsappGuest }) || bookingOf(w, cases, { case: "S01" });
         let text = m.message_type === "text" ? String(m.text || "") : "", via = "WhatsApp";
-        if (m.message_type === "audio" && m.audio?.url && listen && whatsapp) { const voice = await whatsapp.fetchMedia(m.audio.url, 6 * 1024 * 1024), mime = sniffAudio(voice); if (mime) { text = (await listen(voice, mime, { language: languageOf(w, r) })).text; via = "WhatsApp voice"; } }
+        if (m.message_type === "audio" && m.audio?.url && listen && whatsapp) { const voice = await whatsapp.fetchMedia(m.audio.url, 6 * 1024 * 1024), mime = sniffAudio(voice); if (mime) { text = (await listen(voice, mime, { language: hearingLanguage(languageOf(w, r)) })).text; via = "WhatsApp voice"; } }
         if (!r || !text.trim()) return send(res, 200, { ok: true, taken: false });
         const out = await guestSays(r, text, via);
         let sent = { sent: false, reason: "WhatsApp is not set up." };
@@ -491,14 +493,14 @@ It opens the way in to ${w.units.find((u) => u.resourceId === r.unitResourceId)?
         return send(res, 200, board(w, cases));
       }
       // ---- the on-site guide: where to go in the flat, what to do there, and the photo that proves it ----
-      const g = url.pathname.match(/^\/api\/cases\/(C\d{2,3}|S\d{2}|F\d{2,4})\/(guide|ask|speak|twin|see|tag|position|position\/events|fix\/result|guide\/([a-z0-9-]{1,40})\/(photo|done))$/);
+      const g = url.pathname.match(/^\/api\/cases\/(C\d{2,3}|S\d{2}|F\d{2,4})\/(guide|ask|language|speak|twin|see|tag|position|position\/events|fix\/result|guide\/([a-z0-9-]{1,40})\/(photo|done))$/);
       if (g) {
         live ||= start(); const { w, cases } = await live, c = caseOf(cases, g[1]);
         if (!c) return send(res, 404, { error: "Unknown case." });
         if (!caseFor(me, w, c)) return deny(res);
         const state = (guideState[c.id] ||= {}), marks = () => [...landmarks.list(c.unit), ...spotMarks(w, c.unit, homes.get(w, c.unit), plans.get(c.unit)?.figure || null)], figureOf = () => plans.get(c.unit)?.figure || null, guide = guideFor(w, c, state, marks(), figureOf()), where = () => positions.get(c.id).last;
         const routeOf = (g, p) => { const n = navigation(g, p); return n ? { points: n.points, metres: n.metres, steps: n.steps, turn: n.turn, arrived: n.arrived, rooms: n.rooms } : null; };
-        const view = () => { const { figure, ...rest } = guideFor(w, c, state, marks(), figureOf()); return { ...rest, plan: plans.get(c.unit)?.source || "schematic", unitId: c.unit, title: c.title, category: c.category, guest: c.guest, language: c.language, position: where(), route: routeOf(guideFor(w, c, state, marks(), figureOf()), where()), say: direction(guideFor(w, c, state, marks(), figureOf()), where()) }; };
+        const view = () => { const { figure, ...rest } = guideFor(w, c, state, marks(), figureOf()); return { ...rest, plan: plans.get(c.unit)?.source || "schematic", unitId: c.unit, title: c.title, category: c.category, guest: c.guest, language: c.language, locale: LOCALE[c.language] || LOCALE.en, languageName: nameOf(c.language) || "English", position: where(), route: routeOf(guideFor(w, c, state, marks(), figureOf()), where()), say: direction(guideFor(w, c, state, marks(), figureOf()), where()) }; };
         const viewL = async () => { const v = view(); return { ...v, ...(await sayIn(w, c, guide, v.say)) }; };
         if (g[2] === "guide" && req.method === "GET") return send(res, 200, await viewL());
         if (g[2] === "twin" && req.method === "GET") { // the flat in 3D, as its own page for a frame; pins and the live position are sent to it by the host page
@@ -509,7 +511,10 @@ It opens the way in to ${w.units.find((u) => u.resourceId === r.unitResourceId)?
         }
         if (g[2] === "speak" && req.method === "GET") { // the instruction as speech, in the guest's language
           if (!speak) return send(res, 503, { error: "Text to speech is not set up on this server." });
-          const v = await viewL(), audio = await speak(v.say);
+          const v = await viewL();
+          // Gradium speaks five languages; for the others the phone reads it with its own voice for that language
+          if (!SPOKEN_BY_SERVER.has(v.sayLanguage || "en")) return send(res, 409, { error: "Spoken by the phone in this language.", locale: v.sayLocale });
+          const audio = await speak(v.say);
           res.writeHead(200, { ...SECURITY, "content-type": audio.mime, "cache-control": "no-store", "content-length": audio.audio.length }); return res.end(audio.audio);
         }
         if (g[2] === "position/events" && req.method === "GET") {
@@ -517,13 +522,20 @@ It opens the way in to ${w.units.find((u) => u.resourceId === r.unitResourceId)?
           const push = async (p) => { const now = guideFor(w, c, state, marks(), figureOf()), told = await sayIn(w, c, now, direction(now, p)); if (!res.writableEnded) res.write(`data: ${JSON.stringify({ position: p, route: routeOf(now, p), ...told })}\n\n`); };
           push(where()); const stop = positions.subscribe(c.id, push); req.on("close", stop); return;
         }
+        if (g[2] === "language" && req.method === "POST") { // the guest picks the language to be guided in
+          const data = await body(req), lang = String(data.language || "");
+          if (!isLanguage(lang)) return send(res, 400, { error: "Unknown language." });
+          c.language = lang; if (c.reservation) (w.languages ||= {})[c.reservation] = lang;
+          return send(res, 200, await viewL());
+        }
         if (g[2] === "ask" && req.method === "POST") { // the voice agent: something said while being guided
           const data = await body(req), text = String(data.text || "").trim().slice(0, 300);
           if (!text) return send(res, 400, { error: "Nothing was said." });
-          const now = guideFor(w, c, state, marks(), figureOf()), a = await ask({ guide: now, position: where(), text, decide });
+          const now = guideFor(w, c, state, marks(), figureOf()), [a, spoken] = await Promise.all([ask({ guide: now, position: where(), text, decide }), detectLanguage(text, decide)]);
+          if (spoken && spoken !== c.language) { c.language = spoken; if (c.reservation) (w.languages ||= {})[c.reservation] = spoken; }   // the guest switched language: answer in that one
           if (a.moveTo) { const p = placeAt(now, { pin: a.moveTo, source: "tap" }); if (p) positions.set(c.id, { ...p, heading_deg: where()?.heading_deg ?? null, reason: `said: "${text.slice(0, 60)}"` }); }
-          if (a.room) { const heard = await roomSaid({ guide: now, text, decide }); if (heard) { const p = placeAt(now, { room: heard.room, source: "tap" }); if (p) positions.set(c.id, { ...p, reason: `heard: "${text.slice(0, 60)}"` }); } const v = await viewL(); return send(res, 200, { ...v, intent: "room", heard: !!heard, answer: heard ? v.say : "I could not tell the room from that. Which room are you in?" }); }
-          const told = await sayIn(w, c, now, a.say), v = await viewL();
+          if (a.room) { const heard = await roomSaid({ guide: now, text, decide }); if (heard) { const p = placeAt(now, { room: heard.room, source: "tap" }); if (p) positions.set(c.id, { ...p, reason: `heard: "${text.slice(0, 60)}"` }); } const v = await viewL(); return send(res, 200, { ...v, intent: "room", heard: !!heard, answer: heard ? v.say : (await sayIn(w, c, now, "I could not tell the room from that. Which room are you in?")).say }); }
+          const [told, v] = await Promise.all([sayIn(w, c, now, a.say), viewL()]);   // both translations at once
           return send(res, 200, { ...v, intent: a.intent, look: !!a.look, answer: told.say || a.say, ...(told.say ? { say: told.say, sayLanguage: told.sayLanguage } : {}) });
         }
         if (g[2] === "see" && req.method === "POST") { // one frame of the live camera

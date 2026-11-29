@@ -8,11 +8,11 @@ import { readChat, readMessage, conditionHolds, PROBLEMS, urgencyFor, sameProble
 import { scan, nextGuestAtRisk, sameBuildingLinks } from "./findings.mjs";
 import { playFor, party, say, check, TEAMS, SLA_MINUTES } from "./playbook.mjs";
 import { pool } from "./decide.mjs";
+import { isLanguage, detectLanguage } from "./lang.mjs";
 
 const H = 3600e3;
 let counter = 0;
 const RANK = { urgent: 0, high: 1, medium: 2, low: 3 };
-const SPOKEN = ["en", "de", "it", "fr", "es", "pl"];
 const HEAT = /heat|heiz|radiator|hot water|warmwasser|shower|boiler|cold|kalt/i;
 
 /** A short title a person can read at a glance, from the kind of case and the words of the message behind it. */
@@ -42,7 +42,7 @@ export function titleOf(category, quote = "", flags = {}) {
 
 const situationOf = (w, reservationId, unitId) => w.situations.find((s) => (s.refs?.reservationResourceIds || []).includes(reservationId))?.id || (reservationId ? null : w.situations.find((s) => (s.refs?.unitResourceIds || []).includes(unitId) && !(s.refs?.reservationResourceIds || []).length)?.id) || null;
 /** The language to write to a guest in: what they wrote in, else what the booking says. */
-export const languageOf = (w, r) => w.languages?.[r?.resourceId] || (SPOKEN.includes(r?.guest?.preferredLanguage) ? r.guest.preferredLanguage : "en");
+export const languageOf = (w, r) => w.languages?.[r?.resourceId] || (isLanguage(r?.guest?.preferredLanguage) ? r.guest.preferredLanguage : "en");
 
 function newCase(w, { category, unitId, reservationId = null, reservations = null, urgency = "medium", title = null, quote = "", reading = null, finding = null, situation = null, parent = null }) {
   const play = playFor(category) || playFor("broken"), r = reservationId ? reservation(w, reservationId) : null, u = unit(w, unitId);
@@ -270,7 +270,9 @@ async function guestWrites(w, cases, event, text, decide, autopilot) {
   const own = cases.filter((c) => c.category !== "notice" && (c.reservation === r.resourceId || c.reservations.includes(r.resourceId))).sort((a, b) => (a.status === "done") - (b.status === "done")).slice(0, 6);
   const u = await readMessage({ conversation: conv, decide, upTo: w.now, topics: own.map((c) => ({ id: c.id, title: c.title })) });
   if (!u) return;
-  if (u.language !== "other") w.languages[r.resourceId] = u.language;
+  // the short list of the reading did not have it: the script, or one question over every language
+  const spoken = u.language !== "other" ? u.language : await detectLanguage(text, decide);
+  if (spoken) w.languages[r.resourceId] = spoken;
   for (const c of own) if (c.reservation === r.resourceId) c.language = languageOf(w, r);
   const open = own.filter((c) => c.status !== "done"), hits = u.cases.map((x) => ({ ...x, c: own.find((c) => c.id === x.id) })).filter((x) => x.about >= 0.5 || x.fixed || x.still);
   let primary = hits.filter((x) => x.c.status !== "done").sort((a, b) => b.about - a.about)[0]?.c || [...open].sort((a, b) => RANK[a.urgency] - RANK[b.urgency])[0] || null;

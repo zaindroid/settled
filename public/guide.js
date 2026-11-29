@@ -50,7 +50,7 @@ async function move(spot) { try { show(await api(`${path}/position`, { method: "
 // Read aloud. The server speaks the instruction in the guest's language (Gradium); when that is not there
 // or too slow, the browser's own voice says it. Phones only play sound after a tap, so the first tap on any
 // button "unlocks" one audio element that is reused for every later sentence.
-const LOCALE = { en: "en-GB", de: "de-DE", it: "it-IT", fr: "fr-FR", es: "es-ES", pl: "pl-PL" };
+const LOCALE = { en: "en-GB" };   // the server sends the locale of the guest's language with every view
 const player = new Audio(); player.preload = "auto"; player.setAttribute("playsinline", "");
 const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
 let unlocked = false, speakTurn = 0, serverVoice = true;
@@ -62,7 +62,7 @@ function unlock() {
 function browserVoice(text, done = () => {}) {
   if (!("speechSynthesis" in window)) return done();
   speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text); u.lang = LOCALE[guide?.sayLanguage] || "en-GB"; u.rate = 0.98; u.onend = done; u.onerror = done; speechSynthesis.speak(u);
+  const u = new SpeechSynthesisUtterance(text); u.lang = guide?.sayLocale || LOCALE[guide?.sayLanguage] || "en-GB"; u.rate = 0.98; u.onend = done; u.onerror = done; speechSynthesis.speak(u);
 }
 // The voice guide: once started, every new instruction is spoken by itself. The text is only a caption.
 let voiceOn = false, lastSpoken = "";
@@ -132,7 +132,7 @@ function heardStep(text) {
 function handsFree() {
   if (!Recognition || !voiceOn || listening || !["fix", "find"].includes(guide?.category) || resulted || (guide.next && guide.next.photo)) return;
   if (!guide.next && guide.category !== "fix") return;
-  const r = new Recognition(); r.lang = LOCALE[guide?.language] || "en-GB"; r.interimResults = false; listening = true; orbState("asking");
+  const r = new Recognition(); r.lang = guide?.locale || "en-GB"; r.interimResults = false; listening = true; orbState("asking");
   r.onresult = (ev) => { const text = ev.results[0][0].transcript; if (!heardStep(text)) { $("said").value = text; $("sayForm").requestSubmit(); } };
   r.onend = () => { listening = false; if ($("orb").dataset.state === "asking") orbState("listening"); };
   r.onerror = () => { listening = false; };
@@ -140,7 +140,7 @@ function handsFree() {
 }
 $("talk").addEventListener("click", () => {
   unlock(); voiceOn = true; orbState("asking");
-  const r = new Recognition(); r.lang = LOCALE[guide?.language] || "en-GB"; r.interimResults = false; $("talk").dataset.on = "1";
+  const r = new Recognition(); r.lang = guide?.locale || "en-GB"; r.interimResults = false; $("talk").dataset.on = "1";
   r.onresult = (ev) => { const text = ev.results[0][0].transcript; if (!heardStep(text)) { $("said").value = text; $("sayForm").requestSubmit(); } };
   r.onend = () => { $("talk").dataset.on = ""; if ($("orb").dataset.state === "asking") orbState("listening"); }; r.onerror = () => { $("talk").dataset.on = ""; $("where").textContent = "I did not hear that. Type it instead."; };
   r.start();
@@ -257,3 +257,14 @@ try {
   const live = new EventSource(`${path}/position/events`);
   live.onmessage = (m) => { const d = JSON.parse(m.data); if (d.position && !following) { position = d.position; map?.setPosition(position); } if ("route" in d) { map?.setRoute(d.route?.points || null); if (guide) guide.route = d.route; } if (d.say) { $("now").textContent = d.say; if (guide) guide.sayLanguage = d.sayLanguage || guide.sayLanguage; announce(); } };
 } catch (e) { $("now").textContent = e.message; }
+
+// the language to be guided in: the one the guest wrote in, or picked here. Speaking another one switches it too.
+(async () => {
+  try {
+    const { languages } = await api("api/languages"), pick = $("lang");
+    pick.replaceChildren(...languages.map((l) => el("option", { value: l.code, text: l.name })));
+    const sync = () => { if (guide?.language) pick.value = guide.language; };
+    sync(); setInterval(sync, 2000); pick.hidden = false;
+    pick.addEventListener("change", async () => { try { const g = await api(`${path}/language`, { method: "POST", json: { language: pick.value } }); show(g); announce(true); } catch (e) { $("where").textContent = e.message; } });
+  } catch { /* the guide works in the language it has */ }
+})();

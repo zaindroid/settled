@@ -600,3 +600,18 @@ test("request limits: codes are tight, a full window says how long to wait, read
     assert.equal((await fetch(`${base}/api/health`)).status, 200);
   } finally { server.close(); }
 });
+
+test("a guest from anywhere: the script names the language, the model names the rest, speech falls back to finding it", async () => {
+  const { scriptLanguage, detectLanguage, hearingLanguage, isLanguage, LOCALE, LANGUAGES } = await import("../core/lang.mjs");
+  const cases = { "没有热水": "zh", "お湯が出ません": "ja", "온수가 안 나와요": "ko", "لا يوجد ماء ساخن": "ar", "آب گرم نداریم": "fa", "Нет горячей воды": "ru", "Немає гарячої води": "uk", "Няма топла вода": "bg", "Δεν υπάρχει ζεστό νερό": "el", "אין מים חמים": "he", "गर्म पानी नहीं है": "hi", "น้ำอุ่นไม่ไหล": "th" };
+  for (const [text, code] of Object.entries(cases)) assert.equal(scriptLanguage(text), code, text);
+  assert.equal(scriptLanguage("Não tem água quente"), null, "Latin script needs the model");
+  const asked = [];
+  const decide = async (input, q) => { asked.push(Object.keys(q.language.criteria).length); return { language: { probabilities: { pt: 0.93, es: 0.05 } } }; };
+  assert.equal(await detectLanguage("Não tem água quente", decide), "pt");
+  assert.ok(asked[0] >= 40, "one question over every language");
+  assert.equal(await detectLanguage("没有热水", async () => { throw new Error("not asked"); }), "zh");
+  assert.equal(await detectLanguage("Sıcak su yok", async () => ({ language: { probabilities: { tr: 0.3, az: 0.3 } } })), null, "unsure is no answer");
+  assert.equal(hearingLanguage("it"), "any"); assert.equal(hearingLanguage("pt"), "pt");
+  for (const code of Object.keys(LANGUAGES)) { assert.ok(LOCALE[code], code); assert.ok(isLanguage(code)); }
+});
