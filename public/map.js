@@ -4,8 +4,8 @@
 // Tapping the map gives the place that was tapped, in metres on the plan.
 import { el } from "./dom.js";
 
-const PAPER = "#FBFAF6", INK = "#17171A", LABEL = "#8C897F", ACCENT = "#D4FF3A";
-const PIN = { open: { fill: "#17171A", ring: ACCENT }, done: { fill: "#4A9B78", ring: "#FFFFFF" }, hazard: { fill: "#B7B2A4", ring: "#FFFFFF" } };
+const PAPER = "#F4F2EA", INK = "#0B0B0D", LABEL = "#3F3D38", ACCENT = "#C6F200";
+const PIN = { open: { fill: "#17171A", ring: ACCENT }, done: { fill: "#0B7A4B", ring: "#FFFFFF" }, hazard: { fill: "#6B675D", ring: "#FFFFFF" } };
 const FONT = "system-ui, -apple-system, Segoe UI, sans-serif";
 
 export function mountMap(box, outline, { onTap = null, height = 300 } = {}) {
@@ -35,13 +35,13 @@ export function mountMap(box, outline, { onTap = null, height = 300 } = {}) {
 
   function label(room) {
     const xs = room.points.map((p) => p[0]), ys = room.points.map((p) => p[1]), roomW = (Math.max(...xs) - Math.min(...xs)) * scale;
-    let size = Math.min(12, Math.max(9, Math.round(scale * 0.16))), text = room.name.toUpperCase();
-    do { pen.font = `600 ${size}px ${FONT}`; } while (pen.measureText(text).width > roomW - 14 && --size >= 7);
+    let size = Math.min(17, Math.max(11, Math.round(scale * 0.24))), text = room.name.toUpperCase();
+    do { pen.font = `700 ${size}px ${FONT}`; } while (pen.measureText(text).width > roomW - 14 && --size >= 8);
     const active = position && position.room === room.id;
     pen.textAlign = "center"; pen.textBaseline = "middle";
     pen.fillStyle = active ? INK : LABEL;
-    pen.fillText(text, X(room.at[0]), Y(room.at[1]) - (room.size ? 5 : 0));
-    if (room.size && roomW > 54) { pen.font = `500 ${Math.max(8, size - 2)}px ${FONT}`; pen.fillStyle = active ? "rgba(23,23,26,.55)" : "rgba(140,137,127,.8)"; pen.fillText(room.size, X(room.at[0]), Y(room.at[1]) + size - 2); }
+    pen.fillText(text, X(room.at[0]), Y(room.at[1]) - (room.size ? size * 0.45 : 0));
+    if (room.size && roomW > 54) { pen.font = `600 ${Math.max(10, size - 3)}px ${FONT}`; pen.fillStyle = active ? "rgba(11,11,13,.7)" : "rgba(63,61,56,.85)"; pen.fillText(room.size, X(room.at[0]), Y(room.at[1]) + size - 2); }
   }
 
   function pin(p) {
@@ -49,10 +49,10 @@ export function mountMap(box, outline, { onTap = null, height = 300 } = {}) {
     pen.save(); pen.shadowColor = "rgba(23,23,26,.22)"; pen.shadowBlur = 5; pen.shadowOffsetY = 1.5;
     pen.beginPath(); pen.arc(px, py, important ? 6.5 : 5.5, 0, Math.PI * 2); pen.fillStyle = look.fill; pen.fill(); pen.restore();
     pen.beginPath(); pen.arc(px, py, important ? 6.5 : 5.5, 0, Math.PI * 2); pen.strokeStyle = look.ring; pen.lineWidth = important ? 2.5 : 2; pen.stroke();
-    if (important) { pen.beginPath(); pen.arc(px, py, 12.5, 0, Math.PI * 2); pen.strokeStyle = "rgba(212,255,58,.75)"; pen.lineWidth = 1.25; pen.stroke(); }
+    if (important) { pen.beginPath(); pen.arc(px, py, 12.5, 0, Math.PI * 2); pen.strokeStyle = "#0B0B0D"; pen.lineWidth = 1.5; pen.stroke(); }
     if (important && p.name) {
       const ly = Math.max(11, py - 17);
-      pen.font = `600 10px ${FONT}`; pen.textAlign = "center"; pen.textBaseline = "middle";
+      pen.font = `700 13px ${FONT}`; pen.textAlign = "center"; pen.textBaseline = "middle";
       pen.lineWidth = 3.5; pen.strokeStyle = "rgba(251,250,246,.92)"; pen.strokeText(p.name, px, ly);
       pen.fillStyle = INK; pen.fillText(p.name, px, ly);
     }
@@ -82,19 +82,19 @@ export function mountMap(box, outline, { onTap = null, height = 300 } = {}) {
     // the flat itself: white paper with a soft lift off the page
     pen.save(); pen.shadowColor = "rgba(23,23,26,.16)"; pen.shadowBlur = 24; pen.shadowOffsetY = 8;
     pen.beginPath(); pen.rect(x0, y0, w, d); pen.fillStyle = "#FFFFFF"; pen.fill(); pen.restore();
-    pen.beginPath(); pen.rect(x0, y0, w, d); pen.strokeStyle = "#C9C4B5"; pen.lineWidth = 1.5; pen.stroke();
+    pen.beginPath(); pen.rect(x0, y0, w, d); pen.strokeStyle = "#2B2A26"; pen.lineWidth = 3; pen.stroke();
     // rooms: hairline walls, a light band under them, no colour
     pen.lineJoin = "round";
     outline.rooms.forEach((room) => {
       const active = position && position.room === room.id;
-      pathOf(room.points); pen.fillStyle = active ? "#F6F9E8" : "#FFFFFF"; pen.fill();
-      pathOf(room.points); pen.strokeStyle = "#EFECE3"; pen.lineWidth = 4.5; pen.stroke();
-      pathOf(room.points); pen.strokeStyle = active ? "#BDB8A7" : "#D8D4C7"; pen.lineWidth = 1; pen.stroke();
+      pathOf(room.points); pen.fillStyle = active ? "#ECF8C4" : "#FFFFFF"; pen.fill();
+      pathOf(room.points); pen.strokeStyle = "#D9D5C9"; pen.lineWidth = 5; pen.stroke();
+      pathOf(room.points); pen.strokeStyle = active ? "#0B0B0D" : "#5C5950"; pen.lineWidth = active ? 2 : 1.5; pen.stroke();
       label(room);
     });
     if (trail.length > 1) {
       pen.beginPath(); trail.forEach(([x, y], k) => (k ? pen.lineTo(X(x), Y(y)) : pen.moveTo(X(x), Y(y))));
-      pen.setLineDash([2, 6]); pen.lineCap = "round"; pen.strokeStyle = "rgba(23,23,26,.22)"; pen.lineWidth = 2; pen.stroke(); pen.setLineDash([]);
+      pen.setLineDash([2, 6]); pen.lineCap = "round"; pen.strokeStyle = "rgba(11,11,13,.45)"; pen.lineWidth = 2.5; pen.stroke(); pen.setLineDash([]);
     }
     for (const p of pins) pin(p);
     if (position) me(position);

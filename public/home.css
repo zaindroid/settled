@@ -3,7 +3,7 @@
 @font-face{font-family:Body;src:url(fonts/Inter-Medium.ttf);font-weight:500;font-display:swap}
 @font-face{font-family:Body;src:url(fonts/Inter-SemiBold.ttf);font-weight:600;font-display:swap}
 @font-face{font-family:Accent;src:url(fonts/InstrumentSerif-Italic.ttf);font-style:italic;font-display:swap}
-:root{--bg:#F3F2EC;--card:#fff;--ink:#0F0F10;--soft:#55555A;--mute:#9A9A97;--line:#E5E3DB;--acc:#D4FF3A;--ok:#17A267;--okbg:#E2F6EC;--warn:#FF5B2E;--warnbg:#FFE9E1;--wait:#E7A100;--waitbg:#FFF3D1;--r:24px}
+:root{--bg:#EDEBE3;--card:#fff;--ink:#0B0B0D;--soft:#2E2D2A;--mute:#5A5852;--line:#C9C5B8;--acc:#D4FF3A;--ok:#0B7A4B;--okbg:#D3F1E1;--warn:#C2341A;--warnbg:#FFE0D6;--wait:#B27A00;--waitbg:#FFEAB8;--r:24px}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{background:var(--bg);color:var(--ink);font:400 16px/1.45 Body,system-ui,sans-serif;-webkit-font-smoothing:antialiased;letter-spacing:-.01em}
 button,input{font:inherit;color:inherit}
@@ -292,3 +292,23 @@ i.serif,.serif{font-family:Accent,Georgia,serif;font-style:italic;font-weight:40
 .hirow{margin-top:0}.hirow .sub{margin:0}
 @media (max-width:520px){.two{flex-direction:column}.options{grid-template-columns:1fr}.foot2 .b.big{flex:1}}
 .foot2 .b.ghost{background:var(--card)}
+
+/* ---- contrast for projectors and bright rooms ---- */
+.card:not(.dark):not(.lime),.stat,.flat,.panel,.who,.tile,.option:not(.dark),.path:not(.dark),.feed,.seg,.search,.pill:not(.dark):not(.lime),.reply,.msg:not(.out),.fspot,.steps span{border:1.5px solid var(--line)}
+.flat:hover,.who:hover,.option:hover,.path:hover{border-color:var(--ink)}
+.chip{font-weight:700}
+.chip.wait{color:#6B4A00}
+.label,.panel h3,.fld > span,.fl{color:#4A4843;font-weight:700}
+.sub,.lede,.hint,.who span,.srow .s,.stat span,.kv,.feed time,.msg .by,.reply .by{color:var(--mute)}
+.card.dark .s,.why,.notified,.option.dark > span:not(.pill):not(.oi),.path.dark p{color:#E2E2DC}
+.now{color:#ECECE6}
+.card:not(.dark) .now{color:var(--soft)}
+.prog i{background:#4A4A50}
+.card:not(.dark) .prog i{background:#C9C5B8}
+.in,.search{border-width:1.5px}
+.in::placeholder,.search::placeholder,.talk input::placeholder{color:#7A776F}
+.talk input::placeholder{color:#B5B5B0}
+.opens li::before{background:#B27A00}
+.calm{color:var(--ok);font-weight:700}
+.b.ghost{border:1.5px solid var(--line)}
+.card.dark .sub,.card.dark time{color:#C9C9C3}

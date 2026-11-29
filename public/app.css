@@ -2,7 +2,7 @@
 @font-face{font-family:Body;src:url(fonts/Inter-Regular.ttf);font-weight:400;font-display:swap}
 @font-face{font-family:Body;src:url(fonts/Inter-SemiBold.ttf);font-weight:600;font-display:swap}
 @font-face{font-family:Accent;src:url(fonts/InstrumentSerif-Italic.ttf);font-style:italic;font-display:swap}
-:root{--ink:#0F0F10;--text:#3a3a3e;--muted:#9A9A97;--line:#E5E3DB;--page:#F3F2EC;--card:#fff;--acc:#D4FF3A;--ok:#17A267;--ok-bg:#E2F6EC;--bad:#FF5B2E;--bad-bg:#FFE9E1;--warn:#9a6a00;--warn-bg:#FFF3D1;--blue:#0F0F10;--blue-bg:#F3F2EC}
+:root{--ink:#0B0B0D;--text:#232326;--muted:#5A5852;--line:#C9C5B8;--page:#EDEBE3;--card:#fff;--acc:#D4FF3A;--ok:#17A267;--ok-bg:#E2F6EC;--bad:#FF5B2E;--bad-bg:#FFE9E1;--warn:#9a6a00;--warn-bg:#FFF3D1;--blue:#0F0F10;--blue-bg:#F3F2EC}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--page);color:var(--text);font:16px/1.45 Body,system-ui,sans-serif;-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased;letter-spacing:-.01em}
 h1,h2,p{margin:0}
@@ -90,3 +90,14 @@ button,input{font:inherit}
   .orb{width:96px;height:96px}.orb .core{width:76px;height:76px}
   .say .now{font-size:14px}
 }
+
+/* ---- contrast for projectors and bright rooms ---- */
+.card:not(.say){border:1.5px solid var(--line)}
+.say .now{color:#E8E8E2}
+.say .why{color:#C9C9C3}
+.orb .ring{opacity:.7}
+.btn.quiet{border:1.5px solid var(--line)}
+.say .btn.quiet{border:0;background:#2C2C31;color:#fff}
+.chip{border:1.5px solid var(--line)}
+.where,.note{color:var(--muted)}
+.task .d{color:#45433E}
