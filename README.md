@@ -26,8 +26,15 @@ with a list. `guide.html?case=<id>` is that person's screen, in any phone browse
 - **The flat as a plan with pins.** Arbio's pack has no floor plans, so the plan is drawn from each unit's own
   room list and area, and the pins come from its equipment list ("Router: hallway cupboard, top shelf") and
   check-in steps. It shows the right rooms, not exact walls. A plan photo or a scan can replace it (`twin/plan.mjs`).
-- **Where you are.** A tap on the plan, the room you name (typed or spoken, one closed question to the model),
-  the photo you just took, and your steps and compass in between if you allow it. No app and no camera tracking.
+- **Where you are, from the live camera.** With "Live camera" on, a frame goes to the decision model about once
+  a second with closed questions: which room is this, which of the flat's landmarks are in view, and does the
+  view match a spot that was tagged before. The answer moves the dot on the plan. Between two looks the phone's
+  steps and compass move it. A room change needs two looks in a row; a tagged spot is believed at once.
+- **Tagging.** Whoever walks the flat once (the owner, Field Ops) points the camera at a spot and names it:
+  "fuse box", "water stop". The frame is kept as a reference photo and the spot becomes a pin. From then on the
+  camera recognises it, and cases can send people there.
+- **Without the camera** it still works: a tap on the plan, the room you name (typed or spoken), or the photo
+  you just took. No app to install.
 - **What to do there.** The next task of the case, said in one or two sentences relative to where you are:
   "You are in the hallway. Go to the bathroom."
 - **Proof.** A task that asks for a photo is done only when the photo passes the check: usable, and showing
@@ -59,6 +66,7 @@ the list of what the system actually did.
 | `core/cases.mjs` | Cases: open the day, work the steps, react to events, replay, the board |
 | `core/place.mjs` | A plan of each flat from its data; pins from equipment and check-in steps |
 | `core/guide.mjs` | On-site tasks per case, directions from a position, the room that was said, the proof-photo check |
+| `core/see.mjs` | A camera frame to a place on the plan; tagged spots with reference photos |
 | `core/position.mjs`, `public/pose.js`, `public/map.js` | Position on the plan, steps and compass, the map |
 | `core/decide.mjs` | Client for the Gemini decision model, with a disk cache |
 | `server.mjs` | `/api/board`, `/api/replay`, `/api/cases/<id>/approve`, `/api/reset` |

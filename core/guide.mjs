@@ -9,7 +9,7 @@ const knowledgeFor = (w, re) => w.knowledge.find((k) => re.test(k.latestRevision
 const firstSteps = (md, n = 2) => String(md || "").replace(/\*\*|__|`/g, "").split(/\n+/).map((l) => l.replace(/^[-*#\d.\s]+/, "").trim()).filter((l) => l.length > 12).slice(0, n).join(" ");
 
 /** The tasks of a case for someone on site: [{id, who, pin, say, photo, done}] plus the plan and all pins. */
-export function guideFor(w, c, state = {}) {
+export function guideFor(w, c, state = {}, marks = []) {
   const u = unit(w, c.unit), chat = c.reservation ? lines(conversationOf(w, c.reservation), w.now) : [], said = chat.filter((l) => l.incoming).map((l) => l.text).join(" ") + " " + c.title;
   const extra = [], tasks = [];
   const find = (pins, re) => pins.find((p) => p.kind === "case" && re.test(p.name)) || pins.find((p) => re.test(p.name));
@@ -19,6 +19,8 @@ export function guideFor(w, c, state = {}) {
   if (/mould|mold/i.test(said)) for (const [id, where] of [["mould-bath", "bathroom"], ["mould-kids", "bedroom 2"]]) extra.push({ id, name: "Mould spot", where });
   if (/bugs|bites|mattress/i.test(said)) extra.push({ id: "mattress", name: "Mattress seam", where: "bedroom" });
   const place = pinsOf(w, c.unit, { extra }), pins = place.pins;
+  // spots that were tagged on a walk through the flat sit exactly where they were tagged
+  for (const m of marks) { const room = place.figure.parts.find((p) => p.id === m.room); pins.push({ id: m.id, name: m.name, where: m.note || room?.name || "", room: m.room, roomName: room?.name || "", x: m.x, y: m.y, kind: "tag", how: m.note || null }); }
   const task = (id, who, pin, say, photo = null) => pin && tasks.push({ id, who, pin: pin.id, pinName: pin.name, room: pin.roomName, x: pin.x, y: pin.y, say, photo, done: !!state[id]?.done, check: state[id] || null });
 
   switch (c.category) {

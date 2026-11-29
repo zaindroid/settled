@@ -16,6 +16,14 @@
     </div>
     <div class="result" id="result" hidden></div>
   </section>
+  <section class="card cam">
+    <div class="row first">
+      <button class="btn" id="live" type="button">Live camera</button>
+      <span class="note" id="seen">The camera finds the room and the landmarks around you.</span>
+    </div>
+    <video id="video" playsinline muted hidden></video>
+    <form class="field" id="tagForm" hidden><input id="tagName" type="text" placeholder="Tag this spot: fuse box, water stop…" autocomplete="off" maxlength="60"><button class="btn quiet" type="submit">Tag</button></form>
+  </section>
   <section class="card">
     <div id="map"></div>
     <p class="where" id="where">Tap the plan where you are, or tell me the room.</p>

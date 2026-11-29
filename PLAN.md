@@ -61,16 +61,22 @@ missing. Work in order. Each task ends with its check passing, `npm test` green 
 - Add `GET /api/events` (server-sent events) so a page can follow a replay live at a chosen speed.
 - Check: a page can show the board, play the day and approve a decision using only the documented routes.
 
-## 8. The guide on real phones
+## 8. The guide and the live camera on real phones
 
-- Start a https tunnel to the app (motion sensors and the microphone need https on a phone). Open
-  `guide.html?case=<id>` for S01 on an iPhone and an Android phone. Report for each: plan and pins shown, tap,
-  room chips, "Tell", "Speak", "Follow my steps" after the permission tap, the proof photo with a real photo.
-- Run `checkPhoto` on real photos: one that shows the right thing, one dark, one of something else. Tune the
-  questions in `core/guide.mjs` until all three come out right.
-- Speak in the guest's language with Gradium (`core/speak.mjs` from Kiebitz) and keep the browser voice as the
-  fallback. Laura's case (S14) speaks Italian.
-- Check: on both phones a person is guided to the boiler, takes the photo, and the task closes.
+- Start a https tunnel to the app (camera, motion sensors and microphone need https on a phone). Open
+  `guide.html?case=<id>` for S01 on an iPhone and an Android phone.
+- Live camera, the main check. In a real flat or office with at least three rooms: attach it to one unit by
+  naming its rooms the same, tag four spots, then walk through with "Live camera" on. Log every look: the
+  frame time, the model's room probabilities, landmarks seen, the reference match, request milliseconds, and
+  whether the dot moved. Report how often the room was right and the median delay.
+- Tune `core/see.mjs` on that log: question wording, thresholds, frame size and resolution, how many reference
+  photos per request, the two-in-a-row rule. If a request takes longer than a second, send fewer references
+  and only the pins of the current and neighbouring rooms.
+- Also report: tap, room chips, "Tell", "Speak", and the proof photo with a real photo (one right, one dark,
+  one of something else).
+- Speak in the guest's language with Gradium (`core/speak.mjs` from Kiebitz), browser voice as the fallback.
+- On Android Chrome, add the WebXR tracking from Kiebitz (`public/pose.js` xr functions) between camera looks.
+- Check: on both phones a person is guided to the boiler by the live camera, takes the photo, the task closes.
 
 ## 9. Real plans and 3D
 

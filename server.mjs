@@ -8,6 +8,8 @@
 //   POST /api/cases/<id>/position               {x,y,heading_deg} | {room} | {pin} | {said:"we are in the bathroom"}
 //   GET  /api/cases/<id>/position/events        the position and the spoken direction, live
 //   POST /api/cases/<id>/guide/<task>/photo     a proof photo; it is checked before the task counts as done
+//   POST /api/cases/<id>/see?heading=           one frame of the live camera: where is the phone on the plan?
+//   POST /api/cases/<id>/tag?name=&note=        tag the spot you are at with a name and a reference frame
 import { createServer } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
@@ -17,14 +19,15 @@ import { createDecider } from "./core/decide.mjs";
 import { openDay, replay, board, work } from "./core/cases.mjs";
 import { guideFor, direction, placeAt, roomSaid, checkPhoto } from "./core/guide.mjs";
 import { createPositions } from "./core/position.mjs";
+import { see, createLandmarks, createSteadier } from "./core/see.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ttf": "font/ttf" };
 const SECURITY = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'self'" };
 
-export function createApp({ decide, dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public") }) {
+export function createApp({ decide, dataDir = join(ROOT, "data", "arbio"), publicDir = join(ROOT, "public"), placesDir = join(ROOT, "data", "places") }) {
   let live = null, replays = new Map(), guideState = {};
-  const positions = createPositions();
+  const positions = createPositions(), landmarks = createLandmarks(placesDir), steady = createSteadier();
   const raw = (req, limit) => new Promise((done, fail) => { const chunks = []; let size = 0; req.on("data", (c) => { size += c.length; if (size > limit) { fail(Object.assign(new Error("too large"), { status: 413 })); req.destroy(); } else chunks.push(c); }); req.on("end", () => done(Buffer.concat(chunks))); req.on("error", fail); });
   const sniff = (b) => (b.length > 12 && b[0] === 0xff && b[1] === 0xd8 ? "image/jpeg" : b.length > 12 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? "image/png" : b.length > 12 && b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP" ? "image/webp" : null);
   const start = async () => { const w = loadWorld(dataDir); return { w, cases: await openDay(w, decide, { autopilot: false }) }; };
@@ -53,17 +56,34 @@ export function createApp({ decide, dataDir = join(ROOT, "data", "arbio"), publi
         return send(res, 200, board(w, cases));
       }
       // ---- the on-site guide: where to go in the flat, what to do there, and the photo that proves it ----
-      const g = url.pathname.match(/^\/api\/cases\/(C\d{2,3})\/(guide|position|position\/events|guide\/([a-z0-9-]{1,40})\/photo)$/);
+      const g = url.pathname.match(/^\/api\/cases\/(C\d{2,3})\/(guide|see|tag|position|position\/events|guide\/([a-z0-9-]{1,40})\/photo)$/);
       if (g) {
         live ||= start(); const { w, cases } = await live, c = cases.find((x) => x.id === g[1]);
         if (!c) return send(res, 404, { error: "Unknown case." });
-        const state = (guideState[c.id] ||= {}), guide = guideFor(w, c, state), where = () => positions.get(c.id).last;
-        const view = () => { const { figure, ...rest } = guideFor(w, c, state); return { ...rest, title: c.title, guest: c.guest, language: c.language, position: where(), say: direction(guideFor(w, c, state), where()) }; };
+        const state = (guideState[c.id] ||= {}), marks = () => landmarks.list(c.unit), guide = guideFor(w, c, state, marks()), where = () => positions.get(c.id).last;
+        const view = () => { const { figure, ...rest } = guideFor(w, c, state, marks()); return { ...rest, title: c.title, guest: c.guest, language: c.language, position: where(), say: direction(guideFor(w, c, state, marks()), where()) }; };
         if (g[2] === "guide" && req.method === "GET") return send(res, 200, view());
         if (g[2] === "position/events" && req.method === "GET") {
           res.writeHead(200, { ...SECURITY, "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
           const push = (p) => res.write(`data: ${JSON.stringify({ position: p, say: direction(guideFor(w, c, state), p) })}\n\n`);
           push(where()); const stop = positions.subscribe(c.id, push); req.on("close", stop); return;
+        }
+        if (g[2] === "see" && req.method === "POST") { // one frame of the live camera
+          const buf = await raw(req, 2 * 1024 * 1024), mime = sniff(buf);
+          if (!mime) return send(res, 415, { error: "Please send a JPEG, PNG or WebP frame." });
+          const refPhotos = marks().slice(-5).map((mark) => ({ mark, name: mark.name, buf: landmarks.photo(c.unit, mark.photo) })).filter((r) => r.buf);
+          const look = await see({ buf, mime, guide, refPhotos, decide }), p = steady(c.id, look), heading = Number(url.searchParams.get("heading"));
+          if (p) positions.set(c.id, { ...p, heading_deg: Number.isFinite(heading) ? heading : null });
+          return send(res, 200, { ...view(), seen: { room: look.room, sure: look.sure, visible: look.visible, match: look.match, moved: !!p } });
+        }
+        if (g[2] === "tag" && req.method === "POST") { // "this spot is the fuse box": a name, the place, a reference photo
+          const name = String(url.searchParams.get("name") || "").trim().slice(0, 60), at = where();
+          if (!name) return send(res, 400, { error: "Give the spot a name." });
+          if (!at) return send(res, 400, { error: "First show where you are on the plan, then tag the spot." });
+          const buf = await raw(req, 2 * 1024 * 1024);
+          if (sniff(buf) !== "image/jpeg") return send(res, 415, { error: "Please send a JPEG frame." });
+          const mark = landmarks.add(c.unit, { name, room: at.room, x: at.x, y: at.y, note: url.searchParams.get("note"), buf });
+          return send(res, 201, { ...view(), tagged: { id: mark.id, name: mark.name, room: at.roomName } });
         }
         if (g[2] === "position" && req.method === "POST") {
           const data = await body(req);

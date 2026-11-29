@@ -86,6 +86,51 @@ $("photo").addEventListener("change", async () => {
 });
 $("speak").addEventListener("click", speak);
 
+// ---- live camera: a frame every second or so says which room and which landmarks are in view ----
+let stream = null, looking = false, lastSaid = "", lookTimer = 0;
+const frame = (width = 512, quality = 0.6) => new Promise((done) => {
+  const v = $("video"); if (!v.videoWidth) return done(null);
+  const c = document.createElement("canvas"); c.width = width; c.height = Math.round(width * v.videoHeight / v.videoWidth);
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); c.toBlob(done, "image/jpeg", quality);
+});
+async function look() {
+  if (!stream) return;
+  if (!looking && document.visibilityState === "visible") {
+    looking = true;
+    try {
+      const blob = await frame();
+      if (blob) {
+        const g = await api(`${path}/see${heading != null ? `?heading=${Math.round(heading)}` : ""}`, { method: "POST", body: blob, type: "image/jpeg" });
+        const s = g.seen;
+        $("seen").textContent = s.match ? `This is the tagged spot: ${s.match.name}.` : s.visible.length ? `I see: ${s.visible.map((v) => v.name).join(", ")}.` : s.room ? `This looks like the ${g.outline.rooms.find((r) => r.id === s.room)?.name.toLowerCase()}.` : "I cannot tell yet. Point the camera into the room.";
+        if (s.moved) position = g.position;
+        show(g);
+        if (g.say !== lastSaid) { lastSaid = g.say; speak(); }   // speaks only when the instruction changes
+      }
+    } catch (e) { $("seen").textContent = e.message; }
+    looking = false;
+  }
+  lookTimer = setTimeout(look, 1200);
+}
+$("live").addEventListener("click", async () => {
+  if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; clearTimeout(lookTimer); $("video").hidden = true; $("tagForm").hidden = true; $("live").dataset.on = ""; $("live").textContent = "Live camera"; return; }
+  if (!navigator.mediaDevices?.getUserMedia) { $("seen").textContent = "This browser gives no camera to web pages. Open the page over https."; return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } }, audio: false });
+    const v = $("video"); v.srcObject = stream; v.hidden = false; await v.play();
+    $("tagForm").hidden = false; $("live").dataset.on = "1"; $("live").textContent = "Stop camera"; lastSaid = $("now").textContent;
+    // the compass and steps help between two looks; iPhone only gives them after this tap
+    try { for (const E of [window.DeviceMotionEvent, window.DeviceOrientationEvent]) if (E && typeof E.requestPermission === "function") await E.requestPermission(); following = true; } catch { /* camera alone still works */ }
+    look();
+  } catch (e) { $("seen").textContent = "The camera was not allowed. Allow it in the browser and try again."; }
+});
+$("tagForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); const name = $("tagName").value.trim(); if (!name) return;
+  const blob = await frame(640, 0.7); if (!blob) return;
+  try { const g = await api(`${path}/tag?name=${encodeURIComponent(name)}`, { method: "POST", body: blob, type: "image/jpeg" }); $("tagName").value = ""; $("seen").textContent = `Tagged: ${g.tagged.name}, ${g.tagged.room}. I will recognise this spot from now on.`; map = null; $("map").replaceChildren(); show(g); }
+  catch (err) { $("seen").textContent = err.message; }
+});
+
 try {
   show(await api(`${path}/guide`));
   const live = new EventSource(`${path}/position/events`);

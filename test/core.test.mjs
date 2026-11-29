@@ -120,3 +120,41 @@ test("the on-site guide: a plan and pins from the unit's own data, directions fr
   assert.deepEqual([lock.tasks[0].who, lock.tasks[0].pinName], ["field", "Apartment door"]);
   assert.ok(lock.wayIn.some((s) => s.backup && /key box/i.test(s.how)));
 });
+
+test("live camera: a frame places the person by tagged spot, landmark in view, or room; one odd frame does not move the dot", async () => {
+  const { see, createSteadier, createLandmarks } = await import("../core/see.mjs");
+  const { guideFor } = await import("../core/guide.mjs");
+  const { mkdtempSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  const w = world(), cases = await openDay(w, fakeDecide), c = cases.find((x) => x.situation === "S01" && x.category === "broken");
+  const store = createLandmarks(mkdtempSync(join(tmpdir(), "places-")));
+  const g0 = guideFor(w, c), jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xd9]);
+  const bath = g0.outline.rooms.find((r) => r.id === "bathroom");
+  const mark = store.add(c.unit, { name: "Water stop", room: "bathroom", x: bath.at[0], y: bath.at[1], buf: jpg });
+  assert.equal(store.list(c.unit).length, 1);
+  assert.ok(store.photo(c.unit, mark.photo));
+  assert.equal(store.photo(c.unit, "../../etc/passwd"), null);
+  const g = guideFor(w, c, {}, store.list(c.unit));
+  assert.ok(g.pins.some((p) => p.kind === "tag" && p.name === "Water stop"));
+  // a model that answers what the test tells it: which room, which pins, which reference matches
+  const model = (room, seen = [], match = false) => async (input, questions) => {
+    assert.equal(input.filter((b) => b.type === "image").length, 1 + (questions.r0 ? 1 : 0));
+    const out = { room: { probabilities: Object.fromEntries(Object.keys(questions.room.criteria).map((k) => [k, k === room ? 0.9 : 0.01])) } };
+    for (const [k, q] of Object.entries(questions)) if (k !== "room") out[k] = { noul: k.startsWith("r") ? (match ? 0.95 : 0.05) : seen.some((name) => q.instructions.includes(name)) ? 0.9 : 0.05 };
+    return out;
+  };
+  const refs = [{ mark, name: mark.name, buf: jpg }];
+  const byRoom = await see({ buf: jpg, mime: "image/jpeg", guide: g, decide: model("bedroom") });
+  assert.deepEqual([byRoom.position.roomName, byRoom.position.source], ["Bedroom", "camera"]);
+  const byPin = await see({ buf: jpg, mime: "image/jpeg", guide: g, decide: model("bathroom", ["Gas boiler"]) });
+  assert.equal(byPin.visible[0].name, "Gas boiler");
+  assert.match(byPin.position.reason, /sees Gas boiler/);
+  const byTag = await see({ buf: jpg, mime: "image/jpeg", guide: g, refPhotos: refs, decide: model("unclear", [], true) });
+  assert.equal(byTag.match.name, "Water stop");
+  assert.equal(byTag.position.roomName, "Bathroom");
+  assert.equal((await see({ buf: jpg, mime: "image/jpeg", guide: g, decide: model("unclear") })).position, null);
+  const steady = createSteadier();
+  assert.ok(steady("c", byRoom));                 // first fix is taken
+  assert.equal(steady("c", byPin), null);         // one frame of another room: not yet
+  assert.ok(steady("c", byPin));                  // second in a row: now it moves
+  assert.ok(steady("c", byTag));                  // a tagged spot is believed at once
+});
