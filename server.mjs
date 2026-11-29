@@ -102,6 +102,11 @@ export function createApp({ decide, write = null, listen = null, speak = null, w
         const next = () => { i++; if (i >= run.steps.length) { put("end", { steps: run.steps.length }); return res.end(); } put("step", { index: i, of: run.steps.length, ...run.steps[i] }); timer = setTimeout(next, speed); };
         put("start", run.start); timer = setTimeout(next, speed); req.on("close", () => clearTimeout(timer)); return;
       }
+      if (url.pathname === "/api/say" && req.method === "POST") { // any short text as speech, for the voice-first screens
+        if (!speak) return send(res, 503, { error: "Text to speech is not set up on this server." });
+        const data = await body(req), audio = await speak(String(data.text || "").slice(0, 600));
+        res.writeHead(200, { ...SECURITY, "content-type": audio.mime, "cache-control": "no-store", "content-length": audio.audio.length }); return res.end(audio.audio);
+      }
       // ---- what each kind of person sees ----
       if (url.pathname === "/api/people" && req.method === "GET") { live ||= start(); const { w } = await live; return send(res, 200, people(w)); }
       if (url.pathname.startsWith("/api/me/")) {
